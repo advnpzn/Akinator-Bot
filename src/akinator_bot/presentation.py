@@ -20,6 +20,7 @@ from akinator_bot.keyboards import (
     result_keyboard,
     win_keyboard,
 )
+from akinator_bot.rich_inline import build_rich_html, edit_rich_inline_message
 from akinator_bot.sessions import GamePhase, GameSession
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,18 @@ class Renderer:
 
     async def edit(self, bot, session: GameSession, screen: Screen) -> None:
         if session.is_inline:
+            if session.rich_inline:
+                try:
+                    rich_html = build_rich_html(screen.text, screen.keyboard)
+                    await edit_rich_inline_message(bot, session.inline_message_id or "", rich_html)
+                    return
+                except Exception as exc:
+                    logger.warning(
+                        "Rich inline edit failed for sid=%s (%s); falling back",
+                        session.session_id,
+                        type(exc).__name__,
+                    )
+                    session.rich_inline = False
             try:
                 await bot.edit_message_text(
                     inline_message_id=session.inline_message_id,

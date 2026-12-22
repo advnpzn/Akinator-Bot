@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 
 from telegram import (
@@ -16,13 +17,16 @@ from telegram import (
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, InlineQueryHandler
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import ensure_user, sessions
+from akinator_bot.handlers.common import ensure_user, sessions, settings
 from akinator_bot.handlers.play import controller
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
 from akinator_bot.presentation import Screen, escaped
+from akinator_bot.rich_inline import answer_inline_query_rich, rich_inline_result
 from akinator_bot.sessions import CapacityError, GamePhase
 from akinator_bot.themes import normalize_theme
+
+logger = logging.getLogger(__name__)
 
 
 async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -75,6 +79,29 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     label = (
         "@" + escaped(owner.username) if owner.username else escaped(owner.first_name or "player")
     )
+    start_text = strings.INLINE_START_TEXT.format(owner=label)
+    if settings(context).rich_inline_enabled:
+        result = rich_inline_result(
+            uuid.uuid4().hex,
+            title=strings.INLINE_TITLE,
+            description=strings.INLINE_DESC,
+            text=start_text,
+            keyboard=inline_start_keyboard("pending", owner.id),
+        )
+        try:
+            await answer_inline_query_rich(
+                context.bot,
+                inline_query_id=query.id,
+                results=[result],
+                cache_time=5,
+                is_personal=True,
+                button={"text": "Open bot", "start_parameter": "inline"},
+            )
+            return
+        except Exception as exc:
+            logger.warning(
+                "Rich inline query failed (%s); using regular result", type(exc).__name__
+            )
     await query.answer(
         [
             InlineQueryResultArticle(
@@ -82,7 +109,7 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 title=strings.INLINE_TITLE,
                 description=strings.INLINE_DESC,
                 input_message_content=InputTextMessageContent(
-                    strings.INLINE_START_TEXT.format(owner=label),
+                    start_text,
                     parse_mode="HTML",
                     link_preview_options=LinkPreviewOptions(is_disabled=True),
                 ),
@@ -134,6 +161,7 @@ async def inline_start_callback(update: Update, context: ContextTypes.DEFAULT_TY
             theme=normalize_theme(user.aki_theme, user.aki_lang),
             ui_lang=user.ui_lang,
             inline_message_id=query.inline_message_id,
+            rich_inline=settings(context).rich_inline_enabled,
             phase=GamePhase.PENDING,
         )
     except CapacityError as exc:

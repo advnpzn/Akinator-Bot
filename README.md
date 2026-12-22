@@ -144,7 +144,7 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.2.0 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.3.0 .
 ```
 
 ## Leaderboards, streaks, history, and sharing
@@ -161,6 +161,11 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
   and DMs both players the result afterward.
 - `/uilang` switches the bot interface between English, हिन्दी, and Español
   independently of Akinator question language.
+- **Inline gameplay** uses rich messages with buttons embedded inside the inline
+  message (Bot API 10.3 `<tg-button>`), when `RICH_INLINE_ENABLED=true`
+  (default). This is isolated in `rich_inline.py` with a raw Bot API fallback
+  until python-telegram-bot adds native rich-message support; if a rich edit
+  fails, the session automatically falls back to the regular inline keyboard.
 
 ## Admin, reports, and broadcasts
 
