@@ -32,6 +32,8 @@ class GameService:
         self.settings = settings
         self.database = database
         self._sem = asyncio.Semaphore(settings.max_concurrent_aki_calls)
+        # Loading the certificate store blocks the event loop, so do it once.
+        self._ssl = httpx.create_ssl_context()
         self.started_at = datetime.now(UTC)
         self.last_success_at: str | None = None
         self.last_error_at: str | None = None
@@ -109,6 +111,7 @@ class GameService:
             # Cookies/clearance remain isolated per game. Each client needs only
             # one active connection, not httpx's default pool of 100.
             aki.client = httpx.AsyncClient(
+                verify=self._ssl,
                 timeout=30,
                 limits=httpx.Limits(max_connections=2, max_keepalive_connections=1),
             )

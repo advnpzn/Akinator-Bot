@@ -5,14 +5,16 @@ import time
 from collections import OrderedDict
 from collections.abc import Awaitable
 from typing import Any
+from weakref import WeakValueDictionary
 
 from telegram.ext import BaseUpdateProcessor
 
 
 class OrderedUpdateProcessor(BaseUpdateProcessor):
-    def __init__(self, concurrency: int, stripes: int = 256) -> None:
+    def __init__(self, concurrency: int) -> None:
         super().__init__(concurrency)
-        self._locks = [asyncio.Lock() for _ in range(stripes)]
+        # One lock per user, gone once nobody holds or waits for it.
+        self._locks: WeakValueDictionary[int, asyncio.Lock] = WeakValueDictionary()
         self._seen: OrderedDict[int, float] = OrderedDict()
 
     async def initialize(self) -> None:
@@ -26,7 +28,8 @@ class OrderedUpdateProcessor(BaseUpdateProcessor):
         # user tapping during a slow answer fills every slot and stalls the bot.
         user = getattr(update, "effective_user", None)
         key = user.id if user else getattr(update, "update_id", 0)
-        async with self._locks[key % len(self._locks)]:
+        lock = self._locks.setdefault(key, asyncio.Lock())
+        async with lock:
             await super().process_update(update, coroutine)
 
     async def do_process_update(self, update: object, coroutine: Awaitable[Any]) -> None:

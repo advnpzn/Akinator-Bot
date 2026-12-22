@@ -422,7 +422,7 @@ async def _handle_target_callback(query, context: ContextTypes.DEFAULT_TYPE, dat
     else:
         return
     item["target"] = target
-    item["total"] = len(await db(context).list_user_ids(target))
+    item["total"] = await db(context).count_audience(target)
     await _edit_preview(query, item, token)
 
 
@@ -1188,7 +1188,7 @@ async def receive_admin_text(
         )
         return
     target = "all"
-    total = len(await db(context).list_user_ids(target))
+    total = await db(context).count_audience(target)
     parse_mode = detect_parse_mode(text)
     store = _pending_broadcasts(context)
     _prune_pending_broadcasts(store)

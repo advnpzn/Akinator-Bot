@@ -91,6 +91,7 @@ class GameController:
                 await self._error(bot, session, exc)
                 return
             if session.phase == GamePhase.DONE:
+                await self.db.finish_game(session.session_id, self.outcome(session))
                 await self._complete(bot, session)
             else:
                 await self.render(bot, session)
@@ -107,7 +108,6 @@ class GameController:
     async def _complete(self, bot, session: GameSession) -> None:
         outcome = self.outcome(session)
         try:
-            await self.db.finish_game(session.session_id, outcome)
             await self.render(bot, session)
             if session.challenge_from and bot is not None:
                 await self._notify_challenge(bot, session, outcome)
