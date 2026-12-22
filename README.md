@@ -154,6 +154,8 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
 - `/leaderboard` has **Today**, **Week** (current calendar week, UTC), and
   **All time** views. Daily/weekly tabs count only games started/finished in that
   period. Group chats also get a **This chat / Global** scope toggle.
+- `/play` during a live game offers **Continue**, which moves the game to a new
+  message, or **Cancel**. Every menu screen has a **Back** button.
 - `/history` lists recent games with result, question count, and timestamp.
 - Daily play streaks are tracked per user (same UTC day keeps the streak,
   yesterday extends it, a gap resets it) and shown in `/me` and leaderboards.

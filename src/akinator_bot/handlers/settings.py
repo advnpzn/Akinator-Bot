@@ -13,6 +13,7 @@ from akinator_bot import strings
 from akinator_bot.handlers.common import db, ensure_user
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import (
+    back_keyboard,
     childmode_keyboard,
     language_keyboard,
     theme_keyboard,
@@ -48,13 +49,21 @@ async def send_me(update: Update, context: ContextTypes.DEFAULT_TYPE, *, edit: b
         current_streak=user_row.current_streak,
         longest_streak=user_row.longest_streak,
     )
+    markup = back_keyboard(ui)
     if edit and update.callback_query and update.callback_query.message:
-        await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML)
+        await update.callback_query.edit_message_text(
+            text, parse_mode=ParseMode.HTML, reply_markup=markup
+        )
     elif update.message:
-        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+        # In a group, anyone could tap Back and replace this player's profile.
+        await update.message.reply_text(
+            text,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup if update.message.chat.type == "private" else None,
+        )
     elif update.callback_query:
         await update.callback_query.message.reply_text(  # type: ignore[union-attr]
-            text, parse_mode=ParseMode.HTML
+            text, parse_mode=ParseMode.HTML, reply_markup=markup
         )
 
 
@@ -69,7 +78,7 @@ async def show_language(update: Update, context: ContextTypes.DEFAULT_TYPE, *, e
         "LANG_MSG",
         lang=strings.AKI_LANG_CODE.get(user_row.aki_lang, user_row.aki_lang),
     )
-    markup = language_keyboard(user_row.aki_lang)
+    markup = language_keyboard(user_row.aki_lang, user_row.ui_lang)
     if edit and update.callback_query and update.callback_query.message:
         await update.callback_query.edit_message_text(
             text, parse_mode=ParseMode.HTML, reply_markup=markup
@@ -96,6 +105,7 @@ async def set_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await query.edit_message_text(
             t(lang, "UI_LANG_SET", lang=html.escape(strings.AKI_LANG_CODE[lang])),
             parse_mode=ParseMode.HTML,
+            reply_markup=back_keyboard(lang),
         )
 
 
@@ -108,7 +118,7 @@ async def show_theme(update: Update, context: ContextTypes.DEFAULT_TYPE, *, edit
     available = themes_for_language(user_row.aki_lang)
     current = normalize_theme(user_row.aki_theme, user_row.aki_lang)
     text = t(user_row.ui_lang, "THEME_MSG", theme=theme_label(current))
-    markup = theme_keyboard(available, current)
+    markup = theme_keyboard(available, current, user_row.ui_lang)
     if edit and update.callback_query and update.callback_query.message:
         await update.callback_query.edit_message_text(
             text, parse_mode=ParseMode.HTML, reply_markup=markup
@@ -133,6 +143,7 @@ async def set_theme(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.edit_message_text(
             t(user_row.ui_lang, "THEME_SET", theme=theme_label(code)),
             parse_mode=ParseMode.HTML,
+            reply_markup=back_keyboard(user_row.ui_lang),
         )
 
 
@@ -166,6 +177,7 @@ async def set_childmode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         await query.edit_message_text(
             t(user_row.ui_lang, "CHILD_SET", status=status),
             parse_mode=ParseMode.HTML,
+            reply_markup=back_keyboard(user_row.ui_lang),
         )
 
 

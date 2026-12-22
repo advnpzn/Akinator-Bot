@@ -27,6 +27,16 @@ def _is_group(update: Update) -> bool:
     return bool(chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP))
 
 
+def _start_screen(update: Update, context: ContextTypes.DEFAULT_TYPE, lang: str) -> dict:
+    bot_user = context.bot.username or "bot"
+    name = html.escape(display_name(update.effective_user))
+    return {
+        "text": t(lang, "START_MSG", name=name, bot=bot_user),
+        "parse_mode": ParseMode.HTML,
+        "reply_markup": start_keyboard(bot_user, lang),
+    }
+
+
 async def _send_challenge(
     update: Update, context: ContextTypes.DEFAULT_TYPE, creator_id: int, lang: str
 ) -> None:
@@ -62,23 +72,13 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if user.is_banned:
         await update.message.reply_text(t(lang, "BANNED"))
         return
-    bot_user = context.bot.username or "bot"
     arg = context.args[0].lower() if context.args else ""
     if arg.startswith("challenge_"):
         creator_id = challenge_creator(context, arg.removeprefix("challenge_"))
         if creator_id is not None:
             await _send_challenge(update, context, creator_id, lang)
             return
-    await update.message.reply_text(
-        t(
-            lang,
-            "START_MSG",
-            name=html.escape(display_name(update.effective_user)),
-            bot=bot_user,
-        ),
-        parse_mode=ParseMode.HTML,
-        reply_markup=start_keyboard(bot_user, lang),
-    )
+    await update.message.reply_text(**_start_screen(update, context, lang))
     # deep-link: /start play
     if arg in {"play", "game"}:
         from akinator_bot.handlers.play import start_game_message
@@ -116,6 +116,9 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     user_row = await ensure_user(update, context)
     lang = user_row.ui_lang
 
+    if action == "home":
+        await query.edit_message_text(**_start_screen(update, context, lang))
+        return
     if action == "play":
         from akinator_bot.handlers.play import start_game_from_callback
 

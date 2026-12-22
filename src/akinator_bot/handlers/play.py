@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 from telegram import Update
+from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot.handlers.common import challenge_creator, db, ensure_user, sessions, topic_id
 from akinator_bot.i18n import t
+from akinator_bot.keyboards import play_again_keyboard, running_game_keyboard
 from akinator_bot.sessions import ActiveGameError, CapacityError, GamePhase
 from akinator_bot.themes import normalize_theme
 
@@ -47,9 +51,16 @@ async def start_game_message(
             phase=GamePhase.STARTING,
         )
     except CapacityError as exc:
-        key = "GAME_IN_PROGRESS" if isinstance(exc, ActiveGameError) else "ERR_UPSTREAM_BUSY"
+        key, markup = "ERR_UPSTREAM_BUSY", None
+        running = sessions(context).get_user_session(user.user_id)
+        if isinstance(exc, ActiveGameError):
+            key = "GAME_IN_PROGRESS"
+            markup = running and running_game_keyboard(running.session_id, user.ui_lang)
         await context.bot.send_message(
-            chat_id=update.effective_chat.id, text=t(user.ui_lang, key), message_thread_id=thread
+            chat_id=update.effective_chat.id,
+            text=t(user.ui_lang, key),
+            reply_markup=markup,
+            message_thread_id=thread,
         )
         return
     try:
@@ -97,6 +108,36 @@ async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         return
     await controller(context).cancel(context.bot, session)
     await update.message.reply_text("Game cancelled.")
+
+
+async def running_game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Continue or cancel, from the message /play sends during a live game."""
+    query = update.callback_query
+    if not query or not query.data or not query.message or not update.effective_user:
+        return
+    _, choice, session_id = query.data.split(":")
+    session = sessions(context).get(session_id)
+    # Forged button data could name any message; act only on the prompt itself.
+    markup = getattr(query.message, "reply_markup", None)
+    is_prompt = markup is not None and any(
+        button.callback_data == query.data for row in markup.inline_keyboard for button in row
+    )
+    if session is None or session.user_id != update.effective_user.id or not is_prompt:
+        await query.answer("This game expired or belongs to another player.", show_alert=True)
+        return
+    with suppress(TelegramError):  # A late tap must still continue or cancel.
+        await query.answer()
+    if choice == "c":
+        await controller(context).resume(
+            context.bot, session, query.message.chat.id, topic_id(update)
+        )
+        with suppress(TelegramError):
+            await query.delete_message()
+        return
+    await controller(context).cancel(context.bot, session)
+    await query.edit_message_text(
+        t(session.ui_lang, "CANCEL_CAPTION"), reply_markup=play_again_keyboard(session.ui_lang)
+    )
 
 
 def owned_session(update: Update, context):
@@ -162,4 +203,5 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("cancel", cmd_cancel))
     app.add_handler(CallbackQueryHandler(action_callback, pattern=r"^[aw]:"))
     app.add_handler(CallbackQueryHandler(cancel_callback, pattern=r"^x:"))
+    app.add_handler(CallbackQueryHandler(running_game_callback, pattern=r"^g:[cx]:\w+$"))
     app.add_handler(CallbackQueryHandler(challenge_play_callback, pattern=r"^chp:"))

@@ -197,6 +197,35 @@ class GameController:
                 await self.render(bot, session)
             return True
 
+    async def resume(
+        self, bot, session: GameSession, chat_id: int, message_thread_id: int | None = None
+    ) -> None:
+        """Move a live game to a new message at the bottom of the chat."""
+        async with session.lock:
+            if self.sessions.get(session.session_id) is not session or session.aki is None:
+                return
+            old = (session.inline_message_id, session.chat_id, session.message_id)
+            message = await self.renderer.send_loading(
+                bot, chat_id, session.ui_lang, message_thread_id=message_thread_id
+            )
+            session.inline_message_id = None
+            session.chat_id, session.message_id = chat_id, message.message_id
+            session.touch()
+            try:
+                await self.render(bot, session)
+            except BaseException:
+                # Keep the old board playable instead of an empty new message.
+                session.inline_message_id, session.chat_id, session.message_id = old
+                with suppress(TelegramError):
+                    await bot.delete_message(chat_id, message.message_id)
+                raise
+            inline_message_id, old_chat_id, old_message_id = old
+            with suppress(TelegramError):  # The old message may be gone already.
+                if inline_message_id:
+                    await bot.edit_message_reply_markup(inline_message_id=inline_message_id)
+                else:
+                    await bot.edit_message_reply_markup(old_chat_id, old_message_id)
+
     async def cancel(self, bot, session: GameSession) -> None:
         async with session.lock:
             if self.sessions.get(session.session_id) is not session:

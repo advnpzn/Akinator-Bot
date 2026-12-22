@@ -8,6 +8,14 @@ from akinator_bot.i18n import t
 from akinator_bot.strings import AKI_LANG_CODE
 
 
+def back_row(lang: str = "en") -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(f"‹ {t(lang, 'BTN_BACK')}", callback_data="menu:home")]
+
+
+def back_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([back_row(lang)])
+
+
 def start_keyboard(bot_username: str, lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
@@ -36,7 +44,7 @@ def start_keyboard(bot_username: str, lang: str = "en") -> InlineKeyboardMarkup:
     )
 
 
-def theme_keyboard(available: list[str], current: str) -> InlineKeyboardMarkup:
+def theme_keyboard(available: list[str], current: str, lang: str = "en") -> InlineKeyboardMarkup:
     from akinator_bot.themes import THEME_LABELS
 
     row: list[InlineKeyboardButton] = []
@@ -45,10 +53,10 @@ def theme_keyboard(available: list[str], current: str) -> InlineKeyboardMarkup:
         if code == current:
             label = f"* {label}"
         row.append(InlineKeyboardButton(label, callback_data=f"theme:{code}"))
-    return InlineKeyboardMarkup([row] if row else [[]])
+    return InlineKeyboardMarkup([row, back_row(lang)] if row else [back_row(lang)])
 
 
-def language_keyboard(current: str) -> InlineKeyboardMarkup:
+def language_keyboard(current: str, lang: str = "en") -> InlineKeyboardMarkup:
     codes = list(AKI_LANG_CODE.keys())
     rows: list[list[InlineKeyboardButton]] = []
     row: list[InlineKeyboardButton] = []
@@ -62,6 +70,7 @@ def language_keyboard(current: str) -> InlineKeyboardMarkup:
             row = []
     if row:
         rows.append(row)
+    rows.append(back_row(lang))
     return InlineKeyboardMarkup(rows)
 
 
@@ -79,7 +88,8 @@ def childmode_keyboard(enabled: bool, lang: str = "en") -> InlineKeyboardMarkup:
                     f"[on] {disable}" if not enabled else disable,
                     callback_data="child:0",
                 ),
-            ]
+            ],
+            back_row(lang),
         ]
     )
 
@@ -208,6 +218,7 @@ def leaderboard_keyboard(
             ),
         ]
     )
+    rows.append(back_row(lang))
     return InlineKeyboardMarkup(rows)
 
 
@@ -243,8 +254,19 @@ def leaderboard_page_keyboard(
         )
     rows = list(base.inline_keyboard)
     if nav:
-        rows.append(nav)
+        rows.insert(-1, nav)
     return InlineKeyboardMarkup(rows)
+
+
+def running_game_keyboard(session_id: str, lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(t(lang, "BTN_CONTINUE"), callback_data=f"g:c:{session_id}"),
+                InlineKeyboardButton(t(lang, "BTN_CANCEL"), callback_data=f"g:x:{session_id}"),
+            ]
+        ]
+    )
 
 
 def inline_start_keyboard(session_id: str, owner_id: int) -> InlineKeyboardMarkup:
