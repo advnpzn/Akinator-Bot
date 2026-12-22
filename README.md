@@ -94,8 +94,9 @@ See [.env.example](.env.example) for every operational setting.
   of registered users. Session expiry defaults to 20 minutes.
 - `ACTION_TIMEOUT_SECONDS`: bounds a complete upstream operation. An ambiguous
   timeout ends the game instead of replaying a possibly accepted action.
-- `REGISTER_COMMANDS`: set true for one deployment to register the BotFather
-  command menu, then return to false.
+- `REGISTER_COMMANDS`: set true to register/update the Telegram command menu on
+  startup (`setMyCommands`). Leaving it on keeps new commands in sync. The menu
+  only lists user commands; admin-only commands remain private.
 - `EVENT_RETENTION_DAYS`: trims ended-game records and events, retaining user totals.
 
 Turn on inline mode in BotFather with `/setinline`. Inline feedback is not needed:
@@ -144,7 +145,7 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.4.0 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.4.1 .
 ```
 
 ## Leaderboards, streaks, history, and sharing
@@ -159,8 +160,10 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
   stats, a **Challenge me** deep link, and a play button. Challenge links show a
   banner comparing the target's last game; accepting plays a tagged challenge
   and DMs both players the result afterward.
-- `/uilang` switches the bot interface between English, हिन्दी, and Español
-  independently of Akinator question language.
+- `/language` (alias `/lang`) sets both the Akinator question language and the
+  bot interface language to the same selection. Interface translations currently
+  include English, Español, and a Hindi catalog; other Akinator language codes
+  fall back to English interface text until translations are added.
 
 ## Admin, reports, and broadcasts
 
@@ -206,8 +209,8 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
 
 ## Commands
 
-`/play`, `/cancel`, `/me`, `/history`, `/leaderboard`, `/language`, `/theme`,
-`/childmode`, `/uilang`, `/report`, `/help`, `/stats`, and `/admin` (private-chat
+`/play`, `/cancel`, `/me`, `/history`, `/leaderboard`, `/language` (`/lang`),
+`/theme`, `/childmode`, `/report`, `/help`, `/stats`, and `/admin` (private-chat
 admins). Admin-only commands include `/broadcast`, `/maintenance`, and `/wrapped`.
 
 See [architecture and recovery](docs/architecture.md) for invariants and scaling boundaries.

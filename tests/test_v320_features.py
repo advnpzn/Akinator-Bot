@@ -84,9 +84,9 @@ async def test_report_reply_targets_schedules_and_moderation(database):
     await database.upsert_user(1, first_name="Alice")
     await database.upsert_user(2, first_name="Bob")
     await database.upsert_user(3, first_name="Cara")
-    await database.set_ui_lang(1, "hi")
-    assert (await database.get_user(1)).ui_lang == "hi"
     await database.set_language(2, "es")
+    user2 = await database.get_user(2)
+    assert (user2.aki_lang, user2.ui_lang) == ("es", "es")
     await database.conn.execute(
         "UPDATE users SET last_seen_at='2020-01-01T00:00:00+00:00' WHERE user_id=3"
     )

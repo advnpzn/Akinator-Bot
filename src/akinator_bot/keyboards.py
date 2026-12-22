@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
-from akinator_bot import i18n
 from akinator_bot.i18n import t
 from akinator_bot.strings import AKI_LANG_CODE
 
@@ -32,7 +31,6 @@ def start_keyboard(bot_username: str, lang: str = "en") -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(t(lang, "BTN_CHILD_MODE"), callback_data="menu:child"),
-                InlineKeyboardButton(t(lang, "BTN_UI_LANG"), callback_data="menu:uilang"),
             ],
         ]
     )
@@ -64,19 +62,6 @@ def language_keyboard(current: str) -> InlineKeyboardMarkup:
             row = []
     if row:
         rows.append(row)
-    return InlineKeyboardMarkup(rows)
-
-
-def ui_language_keyboard(current: str) -> InlineKeyboardMarkup:
-    row: list[InlineKeyboardButton] = []
-    for code, label in i18n.UI_LANGUAGES.items():
-        if code == current:
-            label = f"* {label}"
-        row.append(InlineKeyboardButton(label, callback_data=f"uilang:{code}"))
-    if len(row) > 2:
-        rows = [row[i : i + 2] for i in range(0, len(row), 2)]
-    else:
-        rows = [row]
     return InlineKeyboardMarkup(rows)
 
 

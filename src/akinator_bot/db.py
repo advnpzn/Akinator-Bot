@@ -359,6 +359,22 @@ class Database:
             "CREATE INDEX IF NOT EXISTS idx_games_chat_started ON games(chat_id, started_at DESC)"
         )
         await self._backfill_user_daily()
+        await self._sync_ui_lang_to_aki()
+
+    async def _sync_ui_lang_to_aki(self) -> None:
+        assert self._db is not None
+        async with self._db.execute(
+            "SELECT value FROM service_state WHERE key='sync_ui_lang_aki_v1'"
+        ) as cur:
+            if await cur.fetchone() is not None:
+                return
+        await self._db.execute("UPDATE users SET ui_lang = aki_lang WHERE ui_lang != aki_lang")
+        await self._db.execute(
+            "INSERT INTO service_state(key,value,updated_at) VALUES('sync_ui_lang_aki_v1','1',?)",
+            (_utc_now(),),
+        )
+        await self._db.commit()
+        logger.info("synced users.ui_lang to aki_lang")
 
     async def _backfill_user_daily(self) -> None:
         assert self._db is not None
@@ -526,8 +542,8 @@ class Database:
     @serialized
     async def set_language(self, user_id: int, lang: str) -> None:
         await self.conn.execute(
-            "UPDATE users SET aki_lang = ?, last_seen_at = ? WHERE user_id = ?",
-            (lang, _utc_now(), user_id),
+            "UPDATE users SET aki_lang = ?, ui_lang = ?, last_seen_at = ? WHERE user_id = ?",
+            (lang, lang, _utc_now(), user_id),
         )
         await self.conn.commit()
 
@@ -544,14 +560,6 @@ class Database:
         await self.conn.execute(
             "UPDATE users SET child_mode = ?, last_seen_at = ? WHERE user_id = ?",
             (1 if enabled else 0, _utc_now(), user_id),
-        )
-        await self.conn.commit()
-
-    @serialized
-    async def set_ui_lang(self, user_id: int, lang: str) -> None:
-        await self.conn.execute(
-            "UPDATE users SET ui_lang = ?, last_seen_at = ? WHERE user_id = ?",
-            (lang, _utc_now(), user_id),
         )
         await self.conn.commit()
 

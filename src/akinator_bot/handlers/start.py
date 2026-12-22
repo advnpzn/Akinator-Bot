@@ -146,11 +146,6 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
         await show_childmode(update, context, edit=True)
         return
-    if action == "uilang":
-        from akinator_bot.handlers.settings import show_ui_lang
-
-        await show_ui_lang(update, context, edit=True)
-        return
 
 
 def register(app: Application) -> None:

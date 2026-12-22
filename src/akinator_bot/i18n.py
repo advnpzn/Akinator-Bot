@@ -51,10 +51,9 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - your stats\n"
             "/history - your recent games\n"
             "/leaderboard - rankings\n"
-            "/language - question language\n"
+            "/language - question and interface language\n"
             "/theme - characters, animals, or objects\n"
             "/childmode - hide NSFW content\n"
-            "/uilang - bot interface language\n"
             "/report - report a problem\n"
             "/cancel - abandon current game\n"
             "/help - this message\n\n"
@@ -81,8 +80,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(best: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Change Akinator <b>question language</b>.\n"
-            "<i>This does not change the bot interface language.</i>\n\n"
+            "Change Akinator <b>question and interface language</b>.\n"
+            "<i>Both use the same language.</i>\n\n"
             "<b>Current:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (
@@ -183,7 +182,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         ),
         "CHALLENGE_BUTTON": "Challenge me",
         "PLAY_BUTTON": "Play",
-        "UI_LANG_SET": "Interface language set to <b>{lang}</b>.",
+        "UI_LANG_SET": "Language set to <b>{lang}</b>.",
         "UNKNOWN_LANG": "Unknown language",
         "UNKNOWN_THEME": "That theme is not available for your question language.",
         "THEME_SET": "Theme set to <b>{theme}</b>.",
@@ -246,10 +245,9 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - आपकी जानकारी\n"
             "/history - हाल के खेल\n"
             "/leaderboard - रैंकिंग\n"
-            "/language - सवालों की भाषा\n"
+            "/language - सवाल और इंटरफ़ेस भाषा\n"
             "/theme - किरदार, जानवर या चीज़ें\n"
             "/childmode - NSFW सामग्री छिपाएं\n"
-            "/uilang - बॉट की इंटरफ़ेस भाषा\n"
             "/report - समस्या बताएं\n"
             "/cancel - चालू खेल छोड़ें\n"
             "/help - यह संदेश\n\n"
@@ -276,8 +274,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(सबसे अच्छी: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Akinator के <b>सवालों की भाषा</b> बदलें।\n"
-            "<i>इससे बॉट की इंटरफ़ेस भाषा नहीं बदलती।</i>\n\n"
+            "Akinator के <b>सवाल और इंटरफ़ेस की भाषा</b> बदलें।\n"
+            "<i>दोनों एक ही भाषा का उपयोग करते हैं।</i>\n\n"
             "<b>अभी:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (
@@ -372,7 +370,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         ),
         "CHALLENGE_BUTTON": "चुनौती दें",
         "PLAY_BUTTON": "खेलें",
-        "UI_LANG_SET": "इंटरफ़ेस भाषा <b>{lang}</b> पर सेट।",
+        "UI_LANG_SET": "भाषा <b>{lang}</b> पर सेट।",
         "UNKNOWN_LANG": "अज्ञात भाषा",
         "UNKNOWN_THEME": "यह थीम आपकी सवाल भाषा के लिए उपलब्ध नहीं है।",
         "THEME_SET": "थीम <b>{theme}</b> पर सेट।",
@@ -435,10 +433,9 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - tus estadísticas\n"
             "/history - tus partidas recientes\n"
             "/leaderboard - clasificación\n"
-            "/language - idioma de preguntas\n"
+            "/language - idioma de preguntas e interfaz\n"
             "/theme - personajes, animales u objetos\n"
             "/childmode - ocultar contenido NSFW\n"
-            "/uilang - idioma de la interfaz\n"
             "/report - reportar un problema\n"
             "/cancel - cancelar partida actual\n"
             "/help - este mensaje\n\n"
@@ -465,8 +462,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(mejor: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Cambiar el <b>idioma de preguntas</b> de Akinator.\n"
-            "<i>Esto no cambia el idioma de la interfaz.</i>\n\n"
+            "Cambiar el <b>idioma de preguntas e interfaz</b> de Akinator.\n"
+            "<i>Ambos usan el mismo idioma.</i>\n\n"
             "<b>Actual:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (
@@ -568,7 +565,7 @@ _CATALOG: dict[str, dict[str, str]] = {
         ),
         "CHALLENGE_BUTTON": "Retarme",
         "PLAY_BUTTON": "Jugar",
-        "UI_LANG_SET": "Idioma de interfaz cambiado a <b>{lang}</b>.",
+        "UI_LANG_SET": "Idioma cambiado a <b>{lang}</b>.",
         "UNKNOWN_LANG": "Idioma desconocido",
         "UNKNOWN_THEME": "Ese tema no está disponible para tu idioma de preguntas.",
         "THEME_SET": "Tema cambiado a <b>{theme}</b>.",
