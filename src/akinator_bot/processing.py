@@ -21,19 +21,24 @@ class OrderedUpdateProcessor(BaseUpdateProcessor):
     async def shutdown(self) -> None:
         self._seen.clear()
 
-    async def do_process_update(self, update: object, coroutine: Awaitable[Any]) -> None:
+    async def process_update(self, update: object, coroutine: Awaitable[Any]) -> None:
+        # Wait for this user's turn before taking a shared slot. Otherwise one
+        # user tapping during a slow answer fills every slot and stalls the bot.
         user = getattr(update, "effective_user", None)
         key = user.id if user else getattr(update, "update_id", 0)
         async with self._locks[key % len(self._locks)]:
-            update_id = getattr(update, "update_id", None)
-            now = time.monotonic()
-            while self._seen and next(iter(self._seen.values())) < now - 300:
+            await super().process_update(update, coroutine)
+
+    async def do_process_update(self, update: object, coroutine: Awaitable[Any]) -> None:
+        update_id = getattr(update, "update_id", None)
+        now = time.monotonic()
+        while self._seen and next(iter(self._seen.values())) < now - 300:
+            self._seen.popitem(last=False)
+        if update_id is not None and update_id in self._seen:
+            coroutine.close()
+            return
+        await coroutine
+        if update_id is not None:
+            self._seen[update_id] = now
+            if len(self._seen) > 4096:
                 self._seen.popitem(last=False)
-            if update_id is not None and update_id in self._seen:
-                coroutine.close()
-                return
-            await coroutine
-            if update_id is not None:
-                self._seen[update_id] = now
-                if len(self._seen) > 4096:
-                    self._seen.popitem(last=False)

@@ -16,7 +16,7 @@ from telegram import (
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, InlineQueryHandler
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import ensure_user, sessions
+from akinator_bot.handlers.common import challenge_code, ensure_user, sessions
 from akinator_bot.handlers.play import controller
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
@@ -34,7 +34,8 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     lang = user.ui_lang
     if query.query.strip().lower().startswith("result"):
         bot_username = context.bot.username or "bot"
-        challenge_url = f"https://t.me/{bot_username}?start=challenge_{owner.id}"
+        code = challenge_code(context, owner.id)
+        challenge_url = f"https://t.me/{bot_username}?start=challenge_{code}"
         play_url = f"https://t.me/{bot_username}?start=play"
         text = t(
             lang,

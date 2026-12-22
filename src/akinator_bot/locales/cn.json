@@ -49,6 +49,7 @@
   "GAME_ENDED": "这场比赛已经结束了。使用/play重新启动。",
   "GAME_ENDED_THANKS": "比赛结束了。感谢您的参与！",
   "GAME_EXPIRED": "该游戏会话已过期。使用 /play 开始新的一件事",
+  "GAME_IN_PROGRESS": "你已有一局正在进行的游戏。请先完成，或发送 /cancel 后再开始新游戏。",
   "GAME_STATUS_blocked": "🔒 被屏蔽",
   "GAME_STATUS_cancelled": "🚫 已取消",
   "GAME_STATUS_correct": "✅正确",

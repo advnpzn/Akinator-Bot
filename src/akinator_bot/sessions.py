@@ -20,6 +20,10 @@ class CapacityError(RuntimeError):
     """Admission was refused; existing games remain intact."""
 
 
+class ActiveGameError(CapacityError):
+    """This user already has a live game."""
+
+
 class GamePhase(StrEnum):
     PENDING = "pending"
     STARTING = "starting"
@@ -36,6 +40,7 @@ class GameSession:
     aki: Akinator | None = None
     questions: int = 0
     revision: int = 0
+    shown_revision: int | None = None
     language: str = "en"
     theme: str = "c"
     child_mode: bool = True
@@ -80,7 +85,7 @@ class SessionManager:
     ) -> GameSession:
         async with self._global:
             if user_id in self._by_user:
-                raise CapacityError("Finish or cancel your current game before starting another.")
+                raise ActiveGameError("Finish or cancel your current game before starting another.")
             if len(self._sessions) >= self.max_sessions:
                 raise CapacityError("The bot is busy. Please try again shortly.")
             sid = secrets.token_hex(8)

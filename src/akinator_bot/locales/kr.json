@@ -49,6 +49,7 @@
   "GAME_ENDED": "이 게임은 종료되었습니다. 다시 시작하려면 /play를 사용하세요.",
   "GAME_ENDED_THANKS": "게임이 종료되었습니다. 플레이해주셔서 감사합니다!",
   "GAME_EXPIRED": "이 게임 세션이 만료되었습니다. /play로 새로운 것을 시작하세요",
+  "GAME_IN_PROGRESS": "이미 진행 중인 게임이 있습니다. 게임을 끝내거나 /cancel을 보내고 새로 시작하세요.",
   "GAME_STATUS_blocked": "🔒 차단됨",
   "GAME_STATUS_cancelled": "🚫 취소됨",
   "GAME_STATUS_correct": "✅ 맞다",

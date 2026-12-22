@@ -5,9 +5,9 @@ from __future__ import annotations
 from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot.handlers.common import db, ensure_user, sessions
+from akinator_bot.handlers.common import challenge_creator, db, ensure_user, sessions, topic_id
 from akinator_bot.i18n import t
-from akinator_bot.sessions import CapacityError, GamePhase
+from akinator_bot.sessions import ActiveGameError, CapacityError, GamePhase
 from akinator_bot.themes import normalize_theme
 
 
@@ -24,9 +24,12 @@ async def start_game_message(
     if not update.effective_chat or not update.effective_user:
         return
     user = await ensure_user(update, context)
+    thread = topic_id(update)
     if user.is_banned:
         await context.bot.send_message(
-            chat_id=update.effective_chat.id, text=t(user.ui_lang, "BANNED")
+            chat_id=update.effective_chat.id,
+            text=t(user.ui_lang, "BANNED"),
+            message_thread_id=thread,
         )
         return
     ctl = controller(context)
@@ -43,14 +46,15 @@ async def start_game_message(
             chat_id=update.effective_chat.id,
             phase=GamePhase.STARTING,
         )
-    except CapacityError:
+    except CapacityError as exc:
+        key = "GAME_IN_PROGRESS" if isinstance(exc, ActiveGameError) else "ERR_UPSTREAM_BUSY"
         await context.bot.send_message(
-            chat_id=update.effective_chat.id, text=t(user.ui_lang, "ERR_UPSTREAM_BUSY")
+            chat_id=update.effective_chat.id, text=t(user.ui_lang, key), message_thread_id=thread
         )
         return
     try:
         message = await ctl.renderer.send_loading(
-            context.bot, update.effective_chat.id, user.ui_lang
+            context.bot, update.effective_chat.id, user.ui_lang, message_thread_id=thread
         )
         session.message_id = message.message_id
         await ctl.start(context.bot, session)
@@ -74,13 +78,8 @@ async def challenge_play_callback(update: Update, context: ContextTypes.DEFAULT_
     query = update.callback_query
     if not query or not query.data or not update.effective_user:
         return
-    parts = query.data.split(":")
-    if len(parts) != 2:
-        await query.answer("Invalid button.", show_alert=True)
-        return
-    try:
-        creator_id = int(parts[1])
-    except ValueError:
+    creator_id = challenge_creator(context, query.data.removeprefix("chp:"))
+    if creator_id is None:
         await query.answer("Invalid button.", show_alert=True)
         return
     await query.answer()

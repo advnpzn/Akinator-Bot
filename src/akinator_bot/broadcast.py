@@ -16,7 +16,7 @@ from akinator_bot.db import Database
 logger = logging.getLogger(__name__)
 
 _HTML_TAG = re.compile(
-    r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|span|tg-spoiler)"
+    r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|span|tg-spoiler|tg-emoji)"
     r"(?:\s[^>]*)?>",
     re.IGNORECASE,
 )

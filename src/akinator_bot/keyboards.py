@@ -304,13 +304,13 @@ def error_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     )
 
 
-def challenge_keyboard(creator_id: int, lang: str = "en") -> InlineKeyboardMarkup:
+def challenge_keyboard(code: str, lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton(
                     t(lang, "CHALLENGE_ACCEPT"),
-                    callback_data=f"chp:{creator_id}",
+                    callback_data=f"chp:{code}",
                 )
             ]
         ]

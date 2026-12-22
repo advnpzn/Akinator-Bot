@@ -9,7 +9,13 @@ from telegram import Update
 from telegram.constants import ChatType, ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot.handlers.common import db, display_name, ensure_user
+from akinator_bot.handlers.common import (
+    challenge_code,
+    challenge_creator,
+    db,
+    display_name,
+    ensure_user,
+)
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import challenge_keyboard, start_keyboard
 
@@ -44,7 +50,7 @@ async def _send_challenge(
     await update.message.reply_text(
         text,
         parse_mode=ParseMode.HTML,
-        reply_markup=challenge_keyboard(creator_id, lang),
+        reply_markup=challenge_keyboard(challenge_code(context, creator_id), lang),
     )
 
 
@@ -59,11 +65,8 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     bot_user = context.bot.username or "bot"
     arg = context.args[0].lower() if context.args else ""
     if arg.startswith("challenge_"):
-        try:
-            creator_id = int(arg.split("_", 1)[1])
-        except ValueError:
-            creator_id = 0
-        if creator_id > 0:
+        creator_id = challenge_creator(context, arg.removeprefix("challenge_"))
+        if creator_id is not None:
             await _send_challenge(update, context, creator_id, lang)
             return
     await update.message.reply_text(
@@ -81,6 +84,10 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         from akinator_bot.handlers.play import start_game_message
 
         await start_game_message(update, context)
+    elif arg == "history":
+        from akinator_bot.handlers.history import send_history
+
+        await send_history(update, context)
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -99,6 +106,10 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not query or not query.data:
         return
     action = query.data.split(":", 1)[-1]
+    if query.inline_message_id:
+        # Inline games have no chat to reply in, so continue in the bot's own chat.
+        await query.answer(url=f"https://t.me/{context.bot.username}?start={action}")
+        return
     await query.answer()
     if not update.effective_user:
         return

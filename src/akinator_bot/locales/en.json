@@ -49,6 +49,7 @@
   "GAME_ENDED": "This game has ended. Use /play to start again.",
   "GAME_ENDED_THANKS": "The game has ended. Thanks for playing!",
   "GAME_EXPIRED": "This game session expired. Start a new one with /play",
+  "GAME_IN_PROGRESS": "You already have a game running. Finish it, or send /cancel to start a new one.",
   "GAME_STATUS_blocked": "🔒 blocked",
   "GAME_STATUS_cancelled": "🚫 cancelled",
   "GAME_STATUS_correct": "✅ correct",

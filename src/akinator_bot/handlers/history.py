@@ -17,7 +17,8 @@ async def render_history_text(database, user_id: int, lang: str = "en") -> str:
         lines.append(t(lang, "HISTORY_EMPTY"))
         return "".join(lines)
     for row in rows:
-        status = str(row.get("status") or "failed")
+        # Unfinished games store their phase, such as a guess waiting for an answer.
+        status = str(row.get("status") or "failed") if row.get("finished_at") else "playing"
         status_text = t(lang, f"GAME_STATUS_{status}")
         when = str(row.get("started_at") or "")[:16].replace("T", " ")
         lines.append(
@@ -38,12 +39,14 @@ async def send_history(
 ) -> None:
     user = await ensure_user(update, context)
     text = await render_history_text(db(context), user.user_id, user.ui_lang)
-    if edit and update.callback_query and update.callback_query.message:
+    message = update.callback_query.message if update.callback_query else None
+    # A finished game is a photo; Telegram cannot turn it into a text message.
+    if edit and message and not getattr(message, "photo", None):
         await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML)
     elif update.message:
         await update.message.reply_text(text, parse_mode=ParseMode.HTML)
-    elif update.callback_query and update.callback_query.message:
-        await update.callback_query.message.reply_text(text, parse_mode=ParseMode.HTML)
+    elif message:
+        await message.reply_text(text, parse_mode=ParseMode.HTML)
 
 
 async def cmd_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
