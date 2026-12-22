@@ -98,6 +98,13 @@ See [.env.example](.env.example) for every operational setting.
 - `REGISTER_COMMANDS`: set true to register/update the Telegram command menu on
   startup (`setMyCommands`). Leaving it on keeps new commands in sync. The menu
   only lists user commands; admin-only commands remain private.
+- `BUTTON_COLORS`: set true for coloured buttons, such as a green Yes, a red No and a blue Play.
+  Off by default. Telegram apps from before February 2026 show the normal buttons.
+- `EMOJI`: set true for premium emoji in messages and buttons. Off by default.
+  Telegram requires the bot owner to have Telegram Premium. Where a message can't
+  show premium emoji, users see the normal ones. If Telegram refuses them three times
+  in a row, the bot stays with the normal ones until the next restart. Inline games
+  always keep the normal ones.
 - `EVENT_RETENTION_DAYS`: trims ended-game records and events, retaining user totals.
 
 Turn on inline mode in BotFather with `/setinline`. Inline feedback is not needed:

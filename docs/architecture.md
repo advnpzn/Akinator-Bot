@@ -29,6 +29,8 @@ It does not claim million-user concurrency or automatic horizontal scaling.
   unique game IDs, expected revisions, and one final outcome per game.
 - `presentation.py`: escaped/truncated dynamic HTML, private/inline rendering,
   Telegram file IDs, byte-bounded media caches and downloads, lazy fallback.
+- `look.py`: adds the optional button colours and premium emoji as messages leave
+  the bot. Handlers, keyboards and catalogs contain only the normal look.
 - `processing.py`: one short-lived lock per user serializes updates. Duplicate
   update IDs are retained for five minutes with a 4096-entry ceiling.
 - `app.py`: bounded ingress queue/concurrency, connection pools, rate limiter,

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from telegram import BotCommand, Update
 from telegram.ext import AIORateLimiter, Application, ContextTypes
+from telegram.request import HTTPXRequest
 
 from akinator_bot import strings
 from akinator_bot.automation import run_scheduled_tasks
@@ -19,6 +20,7 @@ from akinator_bot.db import Database
 from akinator_bot.game import GameService
 from akinator_bot.handlers import register_handlers
 from akinator_bot.logging_setup import setup_logging
+from akinator_bot.look import StyledBot
 from akinator_bot.presentation import Renderer
 from akinator_bot.processing import OrderedUpdateProcessor
 from akinator_bot.sessions import SessionManager
@@ -153,20 +155,28 @@ def build_app(settings: Settings | None = None) -> Application:
     )
     games = GameService(settings, database)
     renderer = Renderer(settings)
+    bot = StyledBot(
+        settings.bot_token,
+        colors=settings.button_colors,
+        emoji=settings.emoji,
+        request=HTTPXRequest(
+            connection_pool_size=settings.telegram_pool_size,
+            pool_timeout=10,
+            connect_timeout=10,
+            read_timeout=20,
+            write_timeout=20,
+        ),
+        get_updates_request=HTTPXRequest(connection_pool_size=1),
+        rate_limiter=AIORateLimiter(
+            overall_max_rate=settings.telegram_requests_per_second, max_retries=1
+        ),
+    )
     app = (
         Application.builder()
-        .token(settings.bot_token)
+        .bot(bot)
         .concurrent_updates(OrderedUpdateProcessor(settings.max_concurrent_updates))
         .update_queue(asyncio.Queue(maxsize=settings.max_concurrent_updates * 4))
         .job_queue(None)
-        .connection_pool_size(settings.telegram_pool_size)
-        .pool_timeout(10)
-        .connect_timeout(10)
-        .read_timeout(20)
-        .write_timeout(20)
-        .rate_limiter(
-            AIORateLimiter(overall_max_rate=settings.telegram_requests_per_second, max_retries=1)
-        )
         .post_init(_post_init)
         .post_stop(_post_stop)
         .post_shutdown(_post_shutdown)

@@ -86,6 +86,8 @@ class Settings:
     game_retention_days: int = 400
     health_path: Path = Path("/tmp/akinator-bot.health")
     register_commands: bool = False
+    button_colors: bool = False
+    emoji: bool = False
     backup_enabled: bool = False
     backup_interval_hours: int = 24
     backup_retention_days: int = 7
@@ -148,6 +150,8 @@ class Settings:
             game_retention_days=_integer("GAME_RETENTION_DAYS", 400, 3650),
             health_path=Path(os.getenv("HEALTH_PATH", "/tmp/akinator-bot.health")),
             register_commands=_bool(os.getenv("REGISTER_COMMANDS"), False),
+            button_colors=_bool(os.getenv("BUTTON_COLORS"), False),
+            emoji=_bool(os.getenv("EMOJI"), False),
             backup_enabled=_bool(os.getenv("BACKUP_ENABLED"), False),
             backup_interval_hours=_integer("BACKUP_INTERVAL_HOURS", 24, 168),
             backup_retention_days=_integer("BACKUP_RETENTION_DAYS", 7, 365),
