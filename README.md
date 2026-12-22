@@ -144,12 +144,27 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.0.0 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.1.0 .
 ```
+
+## Admin, reports, and broadcasts
+
+- Users can send `/report <message>` (or use the **Report problem** button on a
+  failed game) to send feedback to the admins. Reports are rate-limited per user
+  and listed under `/admin` → **Reports**, where admins can resolve them.
+- Admins can open `/admin` → **Broadcast** (or use `/broadcast [message]`) to
+  send a message to every known user. A preview and confirmation step are shown
+  before sending. Delivery runs in the background, skips users who blocked the
+  bot, retries Telegram flood waits, and records sent/blocked/failed totals.
+- `/admin` → **Maintenance notice** (or `/maintenance [message]`) broadcasts an
+  offline notice and records it so the bot automatically announces when it starts
+  again. A bot that is killed or loses connectivity cannot announce its own
+  outage; use an external monitor for unplanned downtime warnings.
 
 ## Commands
 
 `/play`, `/cancel`, `/me`, `/leaderboard`, `/language`, `/theme`, `/childmode`,
-`/help`, `/stats`, and `/admin` (private-chat admins).
+`/report`, `/help`, `/stats`, and `/admin` (private-chat admins). Admin-only
+commands include `/broadcast` and `/maintenance`.
 
 See [architecture and recovery](docs/architecture.md) for invariants and scaling boundaries.

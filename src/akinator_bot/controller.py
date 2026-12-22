@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from contextlib import suppress
 
 from akinator_bot.db import Database
 from akinator_bot.game import GameService
-from akinator_bot.keyboards import play_again_keyboard
+from akinator_bot.keyboards import error_keyboard, play_again_keyboard
 from akinator_bot.presentation import Renderer, Screen, game_screen
 from akinator_bot.sessions import GamePhase, GameSession, SessionManager
 
@@ -21,6 +22,7 @@ class GameController:
         self.sessions = sessions
         self.games = games
         self.renderer = renderer
+        self.last_errors: dict[int, dict[str, str]] = {}
 
     async def render(self, bot, session: GameSession) -> None:
         await self.renderer.edit(
@@ -35,6 +37,15 @@ class GameController:
 
     async def _error(self, bot, session: GameSession, exc: Exception) -> None:
         message = self.games.map_error(exc)
+        if len(self.last_errors) >= 500:
+            self.last_errors.pop(next(iter(self.last_errors)), None)
+        self.last_errors[session.user_id] = {
+            "category": type(exc).__name__,
+            "message": message,
+            "session_id": session.session_id,
+        }
+        with suppress(Exception):
+            await self.db.log_event("game_error", session.user_id, type(exc).__name__)
         if self.games.recoverable(exc) and session.aki is not None:
             screen = game_screen(session, self.renderer.settings.assets_dir)
             await self.renderer.edit(
@@ -42,7 +53,7 @@ class GameController:
             )
             return
         try:
-            await self.renderer.edit(bot, session, Screen(message, keyboard=play_again_keyboard()))
+            await self.renderer.edit(bot, session, Screen(message, keyboard=error_keyboard()))
         finally:
             await self._close(session, "failed")
 

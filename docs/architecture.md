@@ -10,6 +10,11 @@ It does not claim million-user concurrency or automatic horizontal scaling.
   and delegates game actions. User/chat process dictionaries retain no durable state.
 - `controller.py`: orchestrates accepted actions, database records, and rendering.
 - `game.py`: isolates akipy, applies admission/deadline limits, and maps outcomes.
+- `broadcast.py`: runs admin broadcasts in the background with per-user blocked,
+  retry-after, and failure accounting.
+- `handlers/report.py`, `handlers/pending.py`, `handlers/admin.py`: user error
+  reports, single pending text prompts, and the admin panel (reports, broadcast
+  previews, maintenance notices).
 - `sessions.py`: bounded live registry and per-session locks; never evicts live games.
 - `db.py`: SQLite repositories, additive migrations, serialized transactions,
   unique game IDs, expected revisions, and one final outcome per game.
@@ -51,8 +56,9 @@ not make upstream POST requests exactly-once. A timeout, transport failure, or
 out-of-sync server response ends the uncertain game. Automatically replaying an
 answer could advance the upstream game twice.
 
-Restart reconciles unfinished ledger rows to `expired`. The bot retains pending
-Telegram updates instead of requesting that they be dropped. Old callbacks cannot
+Restart reconciles unfinished ledger rows to `expired` and marks an in-flight
+broadcast as `interrupted`; broadcasts are not automatically replayed. The bot
+retains pending Telegram updates instead of requesting that they be dropped. Old callbacks cannot
 find a live session after restart. Process-local update-ID suppression does not
 survive restart; game buttons/outcomes provide separate protection. Non-game commands
 may repeat after Telegram redelivery. Inline invitations are claimed once per

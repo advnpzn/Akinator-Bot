@@ -190,3 +190,15 @@ def play_again_keyboard() -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def error_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Play again", callback_data="menu:play"),
+                InlineKeyboardButton("Share", switch_inline_query="play"),
+            ],
+            [InlineKeyboardButton("Report problem", callback_data="report:new")],
+        ]
+    )

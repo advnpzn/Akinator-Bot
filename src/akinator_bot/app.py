@@ -10,6 +10,8 @@ from pathlib import Path
 from telegram import BotCommand, Update
 from telegram.ext import AIORateLimiter, Application, ContextTypes
 
+from akinator_bot import strings
+from akinator_bot.broadcast import schedule_broadcast
 from akinator_bot.config import Settings, get_settings
 from akinator_bot.controller import GameController
 from akinator_bot.db import Database
@@ -68,6 +70,15 @@ async def _post_init(app: Application) -> None:
                 ]
             )
         app.bot_data["maintenance"] = asyncio.create_task(maintenance(app), name="maintenance")
+        if await app.bot_data["db"].get_state("maintenance_announced") == "1":
+            await app.bot_data["db"].set_state("maintenance_announced", "0")
+            schedule_broadcast(
+                app,
+                app.bot,
+                admin_id=0,
+                message=strings.BACK_ONLINE_MSG,
+                kind="back_online",
+            )
         logger.info(
             "Bot online as @%s; max games=%s, upstream concurrency=%s",
             me.username,
@@ -88,6 +99,13 @@ async def _post_stop(app: Application) -> None:
                 await task
             except Exception:
                 logger.exception("Maintenance task failed")
+    background = app.bot_data.get("background_tasks")
+    if background:
+        tasks = list(background)
+        for background_task in tasks:
+            background_task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        background.clear()
 
 
 async def _post_shutdown(app: Application) -> None:

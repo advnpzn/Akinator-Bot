@@ -77,6 +77,42 @@ NOT_YOUR_GAME = (
 
 LOADING = "Loading..."
 
+REPORT_PROMPT = (
+    "Please send a short description of the problem in one message. Send /report cancel to stop."
+)
+REPORT_PRIVATE_ONLY = "Please message me privately to send a report."
+REPORT_CANCELLED = "Report cancelled."
+REPORT_EMPTY = "Report is empty. Send /report followed by what went wrong."
+REPORT_TOO_LONG = "Report is too long. Please keep it under {limit} characters."
+REPORT_COOLDOWN = "You're sending reports too quickly. Try again in {seconds}s."
+REPORT_SENT = "Thanks! Report #{report_id} was sent to the admin."
+REPORT_ADMIN_NOTICE = (
+    "<b>New report #{report_id}</b>\n"
+    "From: {name} (<code>{user_id}</code>)\n\n"
+    "{message}\n\n"
+    "Open <code>/admin</code> → Reports to manage it."
+)
+
+BROADCAST_PROMPT = (
+    "Send the message to broadcast to all users as plain text.\nSend /admin to cancel."
+)
+MAINTENANCE_PROMPT = (
+    "Send the offline/maintenance notice for all users as plain text.\n"
+    "The bot will automatically announce when it is back online after its next start.\n"
+    "Send /admin to cancel."
+)
+BROADCAST_TOO_LONG = "Message is too long. Keep it under {limit} characters."
+BROADCAST_EMPTY = "Message is empty. Nothing was sent."
+BROADCAST_PREVIEW = "Preview ({total} users):\n\n{message}\n\nSend this message to all users?"
+MAINTENANCE_PREVIEW = (
+    "Maintenance notice preview ({total} users):\n\n{message}\n\n"
+    "Send it now and automatically announce when the bot is back online?"
+)
+BROADCAST_SENDING = "Sending to {total} users..."
+BROADCAST_CANCELLED = "Broadcast cancelled."
+BROADCAST_EXPIRED = "This broadcast preview expired. Start again from /admin."
+BACK_ONLINE_MSG = "Akinator bot is back online. Use /play to start a new game."
+
 WIN_CAPTION = "I think it's <b>{name}</b>!\n<i>{desc}</i>\n\nWas I correct?"
 
 CORRECT_CAPTION = "Answer: <b>{name}</b>\n{desc}Result: <b>correct</b>"

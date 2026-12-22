@@ -78,6 +78,36 @@ CREATE TABLE IF NOT EXISTS inline_invitations (
     inline_message_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,
+    user_id     INTEGER,
+    category    TEXT,
+    message     TEXT NOT NULL,
+    context     TEXT,
+    status      TEXT NOT NULL DEFAULT 'open',
+    resolved_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reports_status_ts ON reports(status, ts DESC);
+CREATE TABLE IF NOT EXISTS broadcasts (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts          TEXT NOT NULL,
+    admin_id    INTEGER NOT NULL,
+    kind        TEXT NOT NULL DEFAULT 'broadcast',
+    message     TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'running',
+    total       INTEGER NOT NULL DEFAULT 0,
+    sent        INTEGER NOT NULL DEFAULT 0,
+    blocked     INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_broadcasts_ts ON broadcasts(ts DESC);
+CREATE TABLE IF NOT EXISTS service_state (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -202,6 +232,11 @@ class Database:
             await self._migrate()
             await self._db.execute(
                 "UPDATE games SET status='expired', finished_at=? WHERE finished_at IS NULL",
+                (_utc_now(),),
+            )
+            await self._db.execute(
+                "UPDATE broadcasts SET status='interrupted', finished_at=? "
+                "WHERE finished_at IS NULL",
                 (_utc_now(),),
             )
             await self._db.commit()
@@ -408,6 +443,117 @@ class Database:
         ) as cur:
             rows = await cur.fetchall()
         return [UserRow.from_row(r) for r in rows]
+
+    @serialized
+    async def list_user_ids(self) -> list[int]:
+        async with self.conn.execute("SELECT user_id FROM users ORDER BY user_id") as cur:
+            rows = await cur.fetchall()
+        return [int(r["user_id"]) for r in rows]
+
+    @serialized
+    async def add_report(
+        self,
+        user_id: int,
+        message: str,
+        *,
+        category: str | None = None,
+        context: str | None = None,
+    ) -> int:
+        async with self.transaction():
+            cursor = await self.conn.execute(
+                "INSERT INTO reports(ts,user_id,category,message,context) VALUES(?,?,?,?,?)",
+                (_utc_now(), user_id, category, message, context),
+            )
+            report_id = int(cursor.lastrowid or 0)
+            await self.conn.execute(
+                "INSERT INTO events(ts,event_type,user_id,detail) VALUES(?,'user_report',?,?)",
+                (_utc_now(), user_id, f"report #{report_id}"),
+            )
+            return report_id
+
+    @serialized
+    async def count_open_reports(self) -> int:
+        async with self.conn.execute(
+            "SELECT COUNT(*) AS c FROM reports WHERE status='open'"
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["c"]) if row else 0
+
+    @serialized
+    async def list_reports(
+        self, *, limit: int = 5, offset: int = 0, status: str = "open"
+    ) -> list[dict[str, Any]]:
+        async with self.conn.execute(
+            """
+            SELECT r.*, u.username, u.first_name
+            FROM reports r
+            LEFT JOIN users u ON u.user_id = r.user_id
+            WHERE r.status = ?
+            ORDER BY r.id DESC
+            LIMIT ? OFFSET ?
+            """,
+            (status, limit, offset),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
+    @serialized
+    async def resolve_report(self, report_id: int) -> bool:
+        cursor = await self.conn.execute(
+            "UPDATE reports SET status='resolved', resolved_at=? WHERE id=? AND status='open'",
+            (_utc_now(), report_id),
+        )
+        await self.conn.commit()
+        return bool(cursor.rowcount)
+
+    @serialized
+    async def create_broadcast(self, admin_id: int, kind: str, message: str, total: int) -> int:
+        async with self.transaction():
+            cursor = await self.conn.execute(
+                "INSERT INTO broadcasts(ts,admin_id,kind,message,status,total) "
+                "VALUES(?,?,?,?,'running',?)",
+                (_utc_now(), admin_id, kind, message, total),
+            )
+            broadcast_id = int(cursor.lastrowid or 0)
+            await self.conn.execute(
+                "INSERT INTO events(ts,event_type,user_id,detail) VALUES(?,'broadcast',?,?)",
+                (_utc_now(), admin_id, f"{kind} #{broadcast_id} total={total}"),
+            )
+            return broadcast_id
+
+    @serialized
+    async def finish_broadcast(
+        self,
+        broadcast_id: int,
+        status: str,
+        *,
+        total: int,
+        sent: int,
+        blocked: int,
+        failed: int,
+    ) -> None:
+        await self.conn.execute(
+            "UPDATE broadcasts SET status=?, total=?, sent=?, blocked=?, failed=?, "
+            "finished_at=? WHERE id=?",
+            (status, total, sent, blocked, failed, _utc_now(), broadcast_id),
+        )
+        await self.conn.commit()
+
+    @serialized
+    async def get_state(self, key: str) -> str | None:
+        async with self.conn.execute("SELECT value FROM service_state WHERE key=?", (key,)) as cur:
+            row = await cur.fetchone()
+        return str(row["value"]) if row else None
+
+    @serialized
+    async def set_state(self, key: str, value: str) -> None:
+        await self.conn.execute(
+            "INSERT INTO service_state(key,value,updated_at) VALUES(?,?,?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value, "
+            "updated_at=excluded.updated_at",
+            (key, value, _utc_now()),
+        )
+        await self.conn.commit()
 
     @serialized
     async def leaderboard(

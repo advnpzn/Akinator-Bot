@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from telegram.ext import Application
 
-from akinator_bot.handlers import admin, inline, leaderboard, play, settings, start
+from akinator_bot.handlers import admin, inline, leaderboard, pending, play, report, settings, start
 
 
 def register_handlers(app: Application) -> None:
@@ -13,4 +13,6 @@ def register_handlers(app: Application) -> None:
     play.register(app)
     leaderboard.register(app)
     inline.register(app)
+    report.register(app)
     admin.register(app)
+    pending.register(app)

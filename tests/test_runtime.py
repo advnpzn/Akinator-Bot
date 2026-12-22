@@ -167,6 +167,7 @@ async def test_bootstrap_and_shutdown_close_resources_without_polling(settings):
     assert app.concurrent_updates == 16
     app.bot_data["db"].connect = AsyncMock()
     app.bot_data["db"].close = AsyncMock()
+    app.bot_data["db"].get_state = AsyncMock(return_value=None)
     bot = SimpleNamespace(
         get_me=AsyncMock(return_value=SimpleNamespace(username="fixture")),
         set_my_commands=AsyncMock(),
