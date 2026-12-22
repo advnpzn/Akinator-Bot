@@ -18,7 +18,8 @@ It does not claim million-user concurrency or automatic horizontal scaling.
   telemetry and per-user daily gameplay activity for engineering stats and
   personalized yearly Wrapped broadcasts. Analytics contain counts/latencies,
   never message or report contents.
-- `i18n.py`: small UI translation catalog (question language remains separate).
+- `i18n.py` + `locales/*.json`: static key/value UI catalogs for every Akinator
+  language code, loaded from package data with no runtime translation API.
 - `handlers/report.py`, `handlers/pending.py`, `handlers/history.py`,
   `handlers/admin.py`: user error reports/replies, single pending text prompts,
   game history, moderation, and the admin panel (status, reports, broadcast
