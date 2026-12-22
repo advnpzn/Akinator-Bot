@@ -10,10 +10,11 @@ from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot import strings
-from akinator_bot.broadcast import schedule_broadcast
+from akinator_bot.broadcast import detect_parse_mode, schedule_broadcast
 from akinator_bot.handlers.common import db, sessions, settings
 from akinator_bot.handlers.pending import set_pending
 
@@ -215,6 +216,7 @@ async def _handle_broadcast_callback(query, context: ContextTypes.DEFAULT_TYPE, 
         admin_id=item["admin_id"],
         message=item["message"],
         kind=item["kind"],
+        parse_mode=item.get("parse_mode"),
     )
     logger.info(
         "Scheduled %s from admin %s to %s users",
@@ -358,6 +360,7 @@ async def receive_admin_text(
         )
         return
     total = await db(context).total_users()
+    parse_mode = detect_parse_mode(text)
     store = _pending_broadcasts(context)
     _prune_pending_broadcasts(store)
     token = secrets.token_hex(4)
@@ -365,22 +368,37 @@ async def receive_admin_text(
         "admin_id": update.effective_user.id,
         "kind": kind,
         "message": text,
+        "parse_mode": parse_mode,
         "ts": time.monotonic(),
         "total": total,
     }
     template = strings.MAINTENANCE_PREVIEW if kind == "maintenance" else strings.BROADCAST_PREVIEW
     preview = template.format(total=total, message=text)
-    await update.message.reply_text(
-        preview,
-        reply_markup=InlineKeyboardMarkup(
-            [
+    try:
+        await update.message.reply_text(
+            preview,
+            parse_mode=parse_mode,
+            reply_markup=InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("Send to all", callback_data=f"adm:bcs:{token}"),
-                    InlineKeyboardButton("Cancel", callback_data=f"adm:bcc:{token}"),
+                    [
+                        InlineKeyboardButton("Send to all", callback_data=f"adm:bcs:{token}"),
+                        InlineKeyboardButton("Cancel", callback_data=f"adm:bcc:{token}"),
+                    ]
                 ]
-            ]
-        ),
-    )
+            ),
+        )
+    except BadRequest as exc:
+        store.pop(token, None)
+        logger.warning("Broadcast preview failed: %s", exc.message)
+        await update.message.reply_text(
+            f"Formatting error: {exc.message}\nFix the message and try again."
+        )
+
+
+def _command_payload(update: Update) -> str:
+    raw = update.message.text if update.message and update.message.text else ""
+    parts = raw.split(maxsplit=1)
+    return parts[1].strip() if len(parts) > 1 else ""
 
 
 async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -389,7 +407,7 @@ async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not _is_admin(update, context):
         await update.message.reply_text("Unknown command. Try /help")
         return
-    text = " ".join(context.args or []).strip()
+    text = _command_payload(update)
     if not text:
         await _prompt_admin_input(
             context,
@@ -407,7 +425,7 @@ async def cmd_maintenance(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not _is_admin(update, context):
         await update.message.reply_text("Unknown command. Try /help")
         return
-    text = " ".join(context.args or []).strip()
+    text = _command_payload(update)
     if not text:
         await _prompt_admin_input(
             context,

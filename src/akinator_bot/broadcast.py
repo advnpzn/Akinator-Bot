@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -13,6 +14,17 @@ from telegram.error import Forbidden, RetryAfter
 from akinator_bot.db import Database
 
 logger = logging.getLogger(__name__)
+
+_HTML_TAG = re.compile(
+    r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|span|tg-spoiler)"
+    r"(?:\s[^>]*)?>",
+    re.IGNORECASE,
+)
+
+
+def detect_parse_mode(text: str) -> str | None:
+    """Use Telegram HTML parsing only when the message contains known tags."""
+    return "HTML" if _HTML_TAG.search(text) else None
 
 
 @dataclass(slots=True)
@@ -34,10 +46,13 @@ def _retry_seconds(exc: RetryAfter) -> float:
     return max(0.0, min(value, 60.0))
 
 
-async def _send_to_user(bot: Any, user_id: int, message: str) -> None:
+async def _send_to_user(bot: Any, user_id: int, message: str, parse_mode: str | None) -> None:
     for attempt in range(2):
         try:
-            await bot.send_message(chat_id=user_id, text=message)
+            kwargs: dict[str, Any] = {"chat_id": user_id, "text": message}
+            if parse_mode:
+                kwargs["parse_mode"] = parse_mode
+            await bot.send_message(**kwargs)
             return
         except RetryAfter as exc:
             if attempt:
@@ -52,7 +67,10 @@ async def deliver_broadcast(
     admin_id: int,
     message: str,
     kind: str = "broadcast",
+    parse_mode: str | None = None,
 ) -> BroadcastResult:
+    if parse_mode is None:
+        parse_mode = detect_parse_mode(message)
     user_ids = await database.list_user_ids()
     total = len(user_ids)
     broadcast_id = await database.create_broadcast(admin_id, kind, message, total)
@@ -61,7 +79,7 @@ async def deliver_broadcast(
     try:
         for user_id in user_ids:
             try:
-                await _send_to_user(bot, user_id, message)
+                await _send_to_user(bot, user_id, message, parse_mode)
                 sent += 1
             except Forbidden:
                 blocked += 1
@@ -114,6 +132,7 @@ def schedule_broadcast(
     admin_id: int,
     message: str,
     kind: str = "broadcast",
+    parse_mode: str | None = None,
 ) -> asyncio.Task[BroadcastResult]:
     database: Database = app.bot_data["db"]
     tasks: set[asyncio.Task[Any]] = app.bot_data.setdefault("background_tasks", set())
@@ -125,6 +144,7 @@ def schedule_broadcast(
             admin_id=admin_id,
             message=message,
             kind=kind,
+            parse_mode=parse_mode,
         )
         if admin_id > 0:
             summary = (

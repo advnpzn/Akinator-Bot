@@ -10,7 +10,12 @@ from telegram.error import Forbidden, RetryAfter
 from telegram.request import HTTPXRequest
 
 from akinator_bot.app import _post_init, _post_shutdown, build_app
-from akinator_bot.broadcast import deliver_broadcast
+from akinator_bot.broadcast import deliver_broadcast, detect_parse_mode
+
+
+def test_detect_parse_mode_only_for_known_html_tags():
+    assert detect_parse_mode("plain text with < 3 and & chars") is None
+    assert detect_parse_mode("<b>bold</b>") == "HTML"
 
 
 async def test_reports_broadcasts_and_state_persist(database):
@@ -61,7 +66,9 @@ async def test_broadcast_delivery_counts_blocked_retries_and_failures(database):
     delivered: list[int] = []
 
     class FakeBot:
-        async def send_message(self, *, chat_id: int, text: str) -> None:
+        async def send_message(
+            self, *, chat_id: int, text: str, parse_mode: str | None = None
+        ) -> None:
             attempts[chat_id] = attempts.get(chat_id, 0) + 1
             if chat_id == 2:
                 raise Forbidden("blocked")
@@ -94,7 +101,9 @@ async def test_cancelled_broadcast_is_marked_interrupted(database):
     release = asyncio.Event()
 
     class SlowBot:
-        async def send_message(self, *, chat_id: int, text: str) -> None:
+        async def send_message(
+            self, *, chat_id: int, text: str, parse_mode: str | None = None
+        ) -> None:
             started.set()
             await release.wait()
 
@@ -216,14 +225,17 @@ async def test_report_and_admin_broadcast_flow_through_handlers(settings, monkey
         assert reports[0]["message"] == "it broke on question 3"
         assert reports[0]["user_id"] == 2
 
-        await app.process_update(message_update(3, 1, "/broadcast"))
-        await app.process_update(message_update(4, 1, "Latest changes are live!"))
+        broadcast_text = "<b>Latest changes are live!</b>\n\n• Feature one"
+        await app.process_update(message_update(3, 1, f"/broadcast {broadcast_text}"))
         previews = [
             params
             for endpoint, params in calls
             if endpoint == "sendMessage" and "Preview" in str(params.get("text", ""))
         ]
         assert previews
+        assert "• Feature one" in previews[-1]["text"]
+        assert "\n\n" in previews[-1]["text"]
+        assert previews[-1].get("parse_mode") == "HTML"
         markup = previews[-1]["reply_markup"]
         if isinstance(markup, str):
             markup = json.loads(markup)
@@ -234,17 +246,13 @@ async def test_report_and_admin_broadcast_flow_through_handlers(settings, monkey
         tasks = list(app.bot_data.get("background_tasks", set()))
         if tasks:
             await asyncio.gather(*tasks)
-        sent_texts = [
-            (params.get("chat_id"), params.get("text"))
+        sent_messages = [
+            (int(params["chat_id"]), params.get("text"), params.get("parse_mode"))
             for endpoint, params in calls
-            if endpoint == "sendMessage"
+            if endpoint == "sendMessage" and "chat_id" in params
         ]
-        assert (1, "Latest changes are live!") in [
-            (int(chat_id), text) for chat_id, text in sent_texts if chat_id is not None
-        ]
-        assert (2, "Latest changes are live!") in [
-            (int(chat_id), text) for chat_id, text in sent_texts if chat_id is not None
-        ]
+        assert (1, broadcast_text, "HTML") in sent_messages
+        assert (2, broadcast_text, "HTML") in sent_messages
         # Non-admins cannot broadcast or see admin-only flows.
         row = await (
             await database.conn.execute("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 1")
