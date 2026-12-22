@@ -44,8 +44,8 @@ ME_MSG = (
 )
 
 LANG_MSG = (
-    "Change Akinator <b>question language</b>.\n"
-    "<i>This does not change the bot UI language.</i>\n\n"
+    "Choose <b>language</b>.\n"
+    "<i>It applies to Akinator questions and the bot.</i>\n\n"
     "<b>Current:</b> <code>{lang}</code>"
 )
 

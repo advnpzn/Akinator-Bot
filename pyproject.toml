@@ -1,6 +1,6 @@
 [project]
 name = "akinator-bot"
-version = "3.4.2"
+version = "3.4.3"
 description = "Modern concurrent Telegram Akinator bot (akipy + TRAWL + SQLite)"
 readme = "README.md"
 requires-python = ">=3.12"

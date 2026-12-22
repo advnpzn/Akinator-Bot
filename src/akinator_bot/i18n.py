@@ -51,7 +51,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - your stats\n"
             "/history - your recent games\n"
             "/leaderboard - rankings\n"
-            "/language - question and interface language\n"
+            "/language - change language\n"
             "/theme - characters, animals, or objects\n"
             "/childmode - hide NSFW content\n"
             "/report - report a problem\n"
@@ -68,8 +68,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "<b>ID</b>: <code>{user_id}</code>\n"
             "<b>Question language</b>: <code>{lang}</code>\n"
             "<b>Theme</b>: <code>{theme}</code>\n"
-            "<b>Child mode</b>: <code>{child}</code>\n"
-            "<b>UI language</b>: <code>{ui_lang}</code>\n\n"
+            "<b>Child mode</b>: <code>{child}</code>\n\n"
             "<b>Games</b>: <code>{total}</code>\n"
             "Correct: <code>{correct}</code>\n"
             "Wrong: <code>{wrong}</code>\n"
@@ -80,8 +79,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(best: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Change Akinator <b>question and interface language</b>.\n"
-            "<i>Both use the same language.</i>\n\n"
+            "Choose <b>language</b>.\n"
+            "<i>It applies to Akinator questions and the bot.</i>\n\n"
             "<b>Current:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (
@@ -245,7 +244,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - आपकी जानकारी\n"
             "/history - हाल के खेल\n"
             "/leaderboard - रैंकिंग\n"
-            "/language - सवाल और इंटरफ़ेस भाषा\n"
+            "/language - भाषा बदलें\n"
             "/theme - किरदार, जानवर या चीज़ें\n"
             "/childmode - NSFW सामग्री छिपाएं\n"
             "/report - समस्या बताएं\n"
@@ -262,8 +261,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "<b>आईडी</b>: <code>{user_id}</code>\n"
             "<b>सवालों की भाषा</b>: <code>{lang}</code>\n"
             "<b>थीम</b>: <code>{theme}</code>\n"
-            "<b>चाइल्ड मोड</b>: <code>{child}</code>\n"
-            "<b>इंटरफ़ेस भाषा</b>: <code>{ui_lang}</code>\n\n"
+            "<b>चाइल्ड मोड</b>: <code>{child}</code>\n\n"
             "<b>खेल</b>: <code>{total}</code>\n"
             "सही: <code>{correct}</code>\n"
             "गलत: <code>{wrong}</code>\n"
@@ -274,8 +272,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(सबसे अच्छी: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Akinator के <b>सवाल और इंटरफ़ेस की भाषा</b> बदलें।\n"
-            "<i>दोनों एक ही भाषा का उपयोग करते हैं।</i>\n\n"
+            "<b>भाषा</b> चुनें।\n"
+            "<i>यह Akinator के सवालों और बॉट दोनों पर लागू होती है।</i>\n\n"
             "<b>अभी:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (
@@ -433,7 +431,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "/me - tus estadísticas\n"
             "/history - tus partidas recientes\n"
             "/leaderboard - clasificación\n"
-            "/language - idioma de preguntas e interfaz\n"
+            "/language - cambiar idioma\n"
             "/theme - personajes, animales u objetos\n"
             "/childmode - ocultar contenido NSFW\n"
             "/report - reportar un problema\n"
@@ -450,8 +448,7 @@ _CATALOG: dict[str, dict[str, str]] = {
             "<b>ID</b>: <code>{user_id}</code>\n"
             "<b>Idioma de preguntas</b>: <code>{lang}</code>\n"
             "<b>Tema</b>: <code>{theme}</code>\n"
-            "<b>Modo infantil</b>: <code>{child}</code>\n"
-            "<b>Idioma de interfaz</b>: <code>{ui_lang}</code>\n\n"
+            "<b>Modo infantil</b>: <code>{child}</code>\n\n"
             "<b>Partidas</b>: <code>{total}</code>\n"
             "Correctas: <code>{correct}</code>\n"
             "Incorrectas: <code>{wrong}</code>\n"
@@ -462,8 +459,8 @@ _CATALOG: dict[str, dict[str, str]] = {
             "(mejor: <code>{longest_streak}</code>)"
         ),
         "LANG_MSG": (
-            "Cambiar el <b>idioma de preguntas e interfaz</b> de Akinator.\n"
-            "<i>Ambos usan el mismo idioma.</i>\n\n"
+            "Elige el <b>idioma</b>.\n"
+            "<i>Se aplica a las preguntas de Akinator y al bot.</i>\n\n"
             "<b>Actual:</b> <code>{lang}</code>"
         ),
         "UI_LANG_MSG": (

@@ -66,7 +66,7 @@ async def _post_init(app: Application) -> None:
                         ("me", "Your stats"),
                         ("history", "Recent games"),
                         ("leaderboard", "Rankings"),
-                        ("language", "Question and interface language"),
+                        ("language", "Language"),
                         ("theme", "Characters, animals, or objects"),
                         ("childmode", "NSFW filter"),
                         ("report", "Report a problem"),

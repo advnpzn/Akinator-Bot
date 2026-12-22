@@ -1,4 +1,4 @@
-"""Language, theme, child mode, UI language, /me."""
+"""Language, theme, child mode, /me."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from telegram import Update
 from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot import i18n, strings
+from akinator_bot import strings
 from akinator_bot.handlers.common import db, ensure_user
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import (
@@ -39,7 +39,6 @@ async def send_me(update: Update, context: ContextTypes.DEFAULT_TYPE, *, edit: b
         lang=strings.AKI_LANG_CODE.get(user_row.aki_lang, user_row.aki_lang),
         theme=theme_label(theme),
         child="on" if user_row.child_mode else "off",
-        ui_lang=i18n.ui_lang_label(user_row.aki_lang),
         total=user_row.total_guess,
         correct=user_row.correct_guess,
         wrong=user_row.wrong_guess,

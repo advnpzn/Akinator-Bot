@@ -145,7 +145,7 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.4.2 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.4.3 .
 ```
 
 ## Leaderboards, streaks, history, and sharing
@@ -160,10 +160,11 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
   stats, a **Challenge me** deep link, and a play button. Challenge links show a
   banner comparing the target's last game; accepting plays a tagged challenge
   and DMs both players the result afterward.
-- `/language` (alias `/lang`) sets both the Akinator question language and the
-  bot interface language to the same selection. Interface translations currently
-  include English, Español, and a Hindi catalog; other Akinator language codes
-  fall back to English interface text until translations are added.
+- `/language` (alias `/lang`) is the single language setting: it applies to
+  both Akinator questions and the bot interface. There is no separate UI
+  language field or command. Interface translations currently include English,
+  Español, and a Hindi catalog; other Akinator language codes fall back to
+  English interface text until translations are added.
 
 ## Admin, reports, and broadcasts
 
