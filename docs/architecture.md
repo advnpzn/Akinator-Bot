@@ -78,9 +78,11 @@ message in SQLite, so replay cannot start another game after completion or resta
 Those small claims are retained permanently to reject old invitation buttons.
 This is polling, not a durable webhook inbox.
 
-akipy 1.7.0 still has an HTTPStatusError constructor bug in its initialization error
-path. The adapter treats it as a failed start and closes the allocated client; it
-does not patch installed library files or pretend that the network action succeeded.
+akipy 2.0.0 selects its transport per game (`auto` tries the mobile JSON API
+first and falls back to the website) and serializes operations per client. The
+adapter treats a failed or uncertain start as a failed game and closes the
+allocated client; it does not replay an uncertain mutation or pretend that the
+network action succeeded.
 
 ## Resource management
 

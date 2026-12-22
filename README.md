@@ -1,7 +1,7 @@
 # Akinator Bot
 
 A resource-efficient Telegram Akinator bot for Linux hosts.
-Python 3.12+, akipy 1.7.0, python-telegram-bot 22.8, and SQLite with WAL.
+Python 3.12+, akipy 2.0.0, python-telegram-bot 22.8, and SQLite with WAL.
 Private chats use Akinator's current question images; inline games use text.
 
 ## Docker deployment
@@ -41,8 +41,10 @@ The restart policy handles process exits.
 
 ## Optional challenge solver
 
-Start with direct requests (`SOLVER_URL` empty). If Cloudflare challenges those
-requests, use an existing reachable TRAWL/FlareSolverr endpoint, or:
+akipy 2.0.0 defaults to `transport="auto"`: it tries Akinator's mobile JSON API
+first and falls back to the public website if mobile startup fails. No browser
+solver is required for normal operation. A reachable TRAWL/FlareSolverr endpoint
+can still be configured for the website fallback path, or:
 
 ```bash
 ./deploy/provision.sh --solver
@@ -73,11 +75,10 @@ uv run --frozen ruff format --check .
 uv run --frozen akinator-bot
 ```
 
-The tests block real socket connections. They exercise the released akipy code,
-SQLite migrations/transactions, actual Telegram handler dispatch with a simulated
-Bot API, game failure paths, callback revisions, ordering, and resource cleanup.
-CI builds both AMD64 and ARM64 images. akipy currently declares some testing
-packages as runtime dependencies; the bot cannot omit them from a frozen install.
+The tests block real socket connections. They exercise the released akipy 2.0.0
+code, SQLite migrations/transactions, actual Telegram handler dispatch with a
+simulated Bot API, game failure paths, callback revisions, ordering, and resource
+cleanup. CI builds both AMD64 and ARM64 images.
 
 ## Configuration
 
@@ -145,7 +146,7 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.5.0 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.6.0 .
 ```
 
 ## Leaderboards, streaks, history, and sharing

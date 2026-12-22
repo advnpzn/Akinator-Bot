@@ -228,6 +228,5 @@ class GameService:
             return i18n.t(lang, "ERR_SOLVER")
         if isinstance(exc, (akipy.AkinatorServerError, TimeoutError)):
             return i18n.t(lang, "ERR_EXPIRED")
-        # akipy 1.7.0 can mask an HTTP failure with a constructor TypeError.
         logger.warning("Game request failed: %s", type(exc).__name__)
         return i18n.t(lang, "ERR_GENERIC")
