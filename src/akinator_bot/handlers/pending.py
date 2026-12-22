@@ -66,6 +66,7 @@ async def _clear_on_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         "/broadcast",
         "/maintenance",
         "/schedule",
+        "/wrapped",
     }:
         return
     clear_pending(context, user.id)
@@ -103,6 +104,10 @@ async def handle_pending_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         from akinator_bot.handlers.admin import receive_schedule_text
 
         await receive_schedule_text(update, context, data, message.text)
+    elif item["kind"] == "wrapped_year":
+        from akinator_bot.handlers.admin import receive_wrapped_year
+
+        await receive_wrapped_year(update, context, message.text)
 
 
 def register(app: Application) -> None:

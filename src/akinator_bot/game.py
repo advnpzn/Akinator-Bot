@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
@@ -17,6 +18,7 @@ from akinator_bot.sessions import GamePhase, GameSession
 
 if TYPE_CHECKING:
     from akinator_bot.config import Settings
+    from akinator_bot.db import Database
 
 logger = logging.getLogger(__name__)
 
@@ -26,8 +28,9 @@ class UpstreamBusy(RuntimeError):
 
 
 class GameService:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, database: Database | None = None) -> None:
         self.settings = settings
+        self.database = database
         self._sem = asyncio.Semaphore(settings.max_concurrent_aki_calls)
         self.started_at = datetime.now(UTC)
         self.last_success_at: str | None = None
@@ -35,6 +38,31 @@ class GameService:
         self.last_error_type: str | None = None
         self.success_count = 0
         self.error_count = 0
+
+    async def _record_api(
+        self,
+        kind: str,
+        *,
+        ok: bool,
+        started: float,
+        error_type: str = "",
+        user_id: int | None = None,
+    ) -> None:
+        if self.database is None:
+            return
+        latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        day = datetime.now(UTC).date().isoformat()
+        try:
+            await self.database.record_api_call(
+                day,
+                kind,
+                ok,
+                latency_ms,
+                error_type=error_type,
+                user_id=user_id,
+            )
+        except Exception as exc:
+            logger.warning("Could not record API metric: %s", type(exc).__name__)
 
     def record_success(self) -> None:
         self.last_success_at = datetime.now(UTC).replace(microsecond=0).isoformat()
@@ -85,16 +113,31 @@ class GameService:
                 limits=httpx.Limits(max_connections=2, max_keepalive_connections=1),
             )
             session.aki = aki
+            started = time.perf_counter()
             try:
                 await aki.start_game(
                     language=session.language,
                     child_mode=session.child_mode,
                     game_mode=session.theme,
                 )
-            except BaseException:
+            except BaseException as exc:
+                await self._record_api(
+                    "start",
+                    ok=False,
+                    started=started,
+                    error_type=type(exc).__name__,
+                    user_id=session.user_id,
+                )
                 await aki.close()
                 session.aki = None
                 raise
+            else:
+                await self._record_api(
+                    "start",
+                    ok=True,
+                    started=started,
+                    user_id=session.user_id,
+                )
         self.transition(session)
         self.record_success()
         return aki
@@ -105,11 +148,30 @@ class GameService:
         aki = session.aki
         if aki is None:
             raise RuntimeError("No active game")
+        kind = "back" if choice == "b" else "answer"
         async with self.slot():
-            if choice == "b":
-                await aki.back()
+            started = time.perf_counter()
+            try:
+                if choice == "b":
+                    await aki.back()
+                else:
+                    await aki.answer(choice)
+            except BaseException as exc:
+                await self._record_api(
+                    kind,
+                    ok=False,
+                    started=started,
+                    error_type=type(exc).__name__,
+                    user_id=session.user_id,
+                )
+                raise
             else:
-                await aki.answer(choice)
+                await self._record_api(
+                    kind,
+                    ok=True,
+                    started=started,
+                    user_id=session.user_id,
+                )
         self.transition(session)
         self.record_success()
         return aki
@@ -118,11 +180,30 @@ class GameService:
         aki = session.aki
         if aki is None:
             raise RuntimeError("No active game")
+        kind = "choose" if yes else "exclude"
         async with self.slot():
-            if yes:
-                await aki.choose()
+            started = time.perf_counter()
+            try:
+                if yes:
+                    await aki.choose()
+                else:
+                    await aki.exclude()
+            except BaseException as exc:
+                await self._record_api(
+                    kind,
+                    ok=False,
+                    started=started,
+                    error_type=type(exc).__name__,
+                    user_id=session.user_id,
+                )
+                raise
             else:
-                await aki.exclude()
+                await self._record_api(
+                    kind,
+                    ok=True,
+                    started=started,
+                    user_id=session.user_id,
+                )
         self.transition(session)
         self.record_success()
         return aki

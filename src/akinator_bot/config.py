@@ -83,6 +83,7 @@ class Settings:
     media_cache_bytes: int = 4 * 1024 * 1024
     media_max_bytes: int = 2 * 1024 * 1024
     event_retention_days: int = 30
+    game_retention_days: int = 400
     health_path: Path = Path("/tmp/akinator-bot.health")
     register_commands: bool = False
     backup_enabled: bool = False
@@ -144,6 +145,7 @@ class Settings:
             media_cache_bytes=_integer("MEDIA_CACHE_BYTES", 4 * 1024 * 1024, 64 * 1024 * 1024),
             media_max_bytes=_integer("MEDIA_MAX_BYTES", 2 * 1024 * 1024, 10 * 1024 * 1024),
             event_retention_days=_integer("EVENT_RETENTION_DAYS", 30, 365),
+            game_retention_days=_integer("GAME_RETENTION_DAYS", 400, 3650),
             health_path=Path(os.getenv("HEALTH_PATH", "/tmp/akinator-bot.health")),
             register_commands=_bool(os.getenv("REGISTER_COMMANDS"), False),
             backup_enabled=_bool(os.getenv("BACKUP_ENABLED"), False),

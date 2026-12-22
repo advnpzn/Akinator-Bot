@@ -144,7 +144,7 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.3.1 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.4.0 .
 ```
 
 ## Leaderboards, streaks, history, and sharing
@@ -191,11 +191,23 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
 - When `BACKUP_ENABLED=true`, the bot takes online SQLite backups every
   `BACKUP_INTERVAL_HOURS` into `BACKUP_DIR` (default `data/backups`) and prunes
   backups older than `BACKUP_RETENTION_DAYS`.
+- **API telemetry:** upstream Akinator operations (`start`, `answer`, `back`,
+  `choose`, `exclude`) are recorded with success/failure, error type, latency,
+  and UTC day. `/admin` → **API stats** shows today/week/month/all-time totals,
+  pass/fail counts, success rate, average latency, per-operation breakdown, top
+  errors, and the last 7 days. Only aggregate operations are stored.
+- **Per-user analytics & Wrapped:** daily aggregates per user (games, outcomes,
+  questions, active days, API calls/failures) are stored in `user_daily_stats`,
+  preserved independently of event/game retention. `/admin` → **Wrapped** (or
+  `/wrapped <year>`) previews and sends a personalized `Year in Review` message
+  to every user with activity that year. Game metadata (language/theme) is kept
+  for 400 days by default (`GAME_RETENTION_DAYS`). No private messages or report
+  contents are included in analytics.
 
 ## Commands
 
 `/play`, `/cancel`, `/me`, `/history`, `/leaderboard`, `/language`, `/theme`,
 `/childmode`, `/uilang`, `/report`, `/help`, `/stats`, and `/admin` (private-chat
-admins). Admin-only commands include `/broadcast` and `/maintenance`.
+admins). Admin-only commands include `/broadcast`, `/maintenance`, and `/wrapped`.
 
 See [architecture and recovery](docs/architecture.md) for invariants and scaling boundaries.

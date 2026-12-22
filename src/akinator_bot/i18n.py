@@ -189,6 +189,20 @@ _CATALOG: dict[str, dict[str, str]] = {
         "THEME_SET": "Theme set to <b>{theme}</b>.",
         "CHILD_SET": "Child mode is now <b>{status}</b>.",
         "CHALLENGE_RESULT_TITLE": "🎯 Challenge result",
+        "WRAPPED_MSG": (
+            "🎁 <b>Your {year} Akinator Wrapped</b>\n\n"
+            "<b>{name}</b>, here is your year in guesses:\n\n"
+            "🎮 <b>{games}</b> games started\n"
+            "✅ <b>{wins}</b> correct · ❌ <b>{losses}</b> wrong\n"
+            "🏆 Win rate: <b>{win_rate:.1f}%</b>\n"
+            "❓ Questions answered: <b>{questions}</b>\n"
+            "📅 Active days: <b>{active_days}</b>\n"
+            "🔥 Longest streak: <b>{streak}</b> days\n"
+            "🎭 Favorite theme: <b>{theme}</b>\n"
+            "🌍 Favorite language: <b>{language}</b>\n"
+            "⚡ Fastest win: <b>{fastest}</b>\n\n"
+            "See you in {next_year}! 🎉"
+        ),
     },
     "hi": {
         "BTN_PLAY": "खेलें",
@@ -364,6 +378,20 @@ _CATALOG: dict[str, dict[str, str]] = {
         "THEME_SET": "थीम <b>{theme}</b> पर सेट।",
         "CHILD_SET": "चाइल्ड मोड अब <b>{status}</b> है।",
         "CHALLENGE_RESULT_TITLE": "🎯 चुनौती परिणाम",
+        "WRAPPED_MSG": (
+            "🎁 <b>आपका {year} Akinator Wrapped</b>\n\n"
+            "<b>{name}</b>, आपके साल का सफ़र:\n\n"
+            "🎮 <b>{games}</b> खेल शुरू\n"
+            "✅ <b>{wins}</b> सही · ❌ <b>{losses}</b> गलत\n"
+            "🏆 जीत दर: <b>{win_rate:.1f}%</b>\n"
+            "❓ दिए गए जवाब: <b>{questions}</b>\n"
+            "📅 सक्रिय दिन: <b>{active_days}</b>\n"
+            "🔥 सबसे लंबी स्ट्रीक: <b>{streak}</b> दिन\n"
+            "🎭 पसंदीदा थीम: <b>{theme}</b>\n"
+            "🌍 पसंदीदा भाषा: <b>{language}</b>\n"
+            "⚡ सबसे तेज़ जीत: <b>{fastest}</b>\n\n"
+            "{next_year} में फिर मिलेंगे! 🎉"
+        ),
     },
     "es": {
         "BTN_PLAY": "Jugar",
@@ -546,6 +574,20 @@ _CATALOG: dict[str, dict[str, str]] = {
         "THEME_SET": "Tema cambiado a <b>{theme}</b>.",
         "CHILD_SET": "Modo infantil ahora <b>{status}</b>.",
         "CHALLENGE_RESULT_TITLE": "🎯 Resultado del reto",
+        "WRAPPED_MSG": (
+            "🎁 <b>Tu {year} Akinator Wrapped</b>\n\n"
+            "<b>{name}</b>, este fue tu año adivinando:\n\n"
+            "🎮 <b>{games}</b> partidas iniciadas\n"
+            "✅ <b>{wins}</b> correctas · ❌ <b>{losses}</b> incorrectas\n"
+            "🏆 Tasa de acierto: <b>{win_rate:.1f}%</b>\n"
+            "❓ Preguntas respondidas: <b>{questions}</b>\n"
+            "📅 Días activos: <b>{active_days}</b>\n"
+            "🔥 Racha más larga: <b>{streak}</b> días\n"
+            "🎭 Tema favorito: <b>{theme}</b>\n"
+            "🌍 Idioma favorito: <b>{language}</b>\n"
+            "⚡ Victoria más rápida: <b>{fastest}</b>\n\n"
+            "¡Nos vemos en {next_year}! 🎉"
+        ),
     },
 }
 

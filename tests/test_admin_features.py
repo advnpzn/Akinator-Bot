@@ -294,6 +294,12 @@ async def test_report_and_admin_broadcast_flow_through_handlers(settings, monkey
             endpoint == "editMessageText"
             and "Bot status" in str(params.get("text", ""))
             and "Community" in str(params.get("text", ""))
+            and "API calls" in str(params.get("text", ""))
+            for endpoint, params in calls
+        )
+        await app.process_update(callback_update(20, 1, message_counter, "adm:api:all"))
+        assert any(
+            endpoint == "editMessageText" and "API statistics" in str(params.get("text", ""))
             for endpoint, params in calls
         )
 

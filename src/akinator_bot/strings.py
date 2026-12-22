@@ -122,6 +122,9 @@ SCHEDULE_PAST = "That time is in the past. Send a future time in UTC."
 SCHEDULE_DONE = (
     "Scheduled broadcast #{schedule_id} for {when} UTC\nTarget: {target} · {total} users"
 )
+WRAPPED_YEAR_PROMPT = (
+    "Send the year for the personalized Wrapped broadcast (e.g. 2026).\nSend /admin to cancel."
+)
 
 WIN_CAPTION = "I think it's <b>{name}</b>!\n<i>{desc}</i>\n\nWas I correct?"
 

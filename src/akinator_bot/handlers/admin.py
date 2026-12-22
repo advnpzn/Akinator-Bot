@@ -7,7 +7,7 @@ import logging
 import re
 import secrets
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -19,6 +19,11 @@ from akinator_bot import __version__, strings
 from akinator_bot.broadcast import detect_parse_mode, schedule_broadcast
 from akinator_bot.handlers.common import db, sessions, settings
 from akinator_bot.handlers.pending import set_pending
+from akinator_bot.wrapped import (
+    build_wrapped_message,
+    schedule_wrapped_broadcast,
+    year_bounds,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +64,10 @@ def _kb_main(open_reports: int = 0, pending_schedule: int = 0) -> InlineKeyboard
             ],
             [
                 InlineKeyboardButton("📜 History", callback_data="adm:bhist:0"),
+                InlineKeyboardButton("📈 API stats", callback_data="adm:api:all"),
+            ],
+            [
+                InlineKeyboardButton("🎁 Wrapped", callback_data="adm:wrap"),
                 InlineKeyboardButton("🛠 Maintenance", callback_data="adm:maint"),
             ],
             [
@@ -114,6 +123,8 @@ def _target_label(target: str) -> str:
     if target.startswith("lang:"):
         code = target.split(":", 1)[1]
         return f"Language: {strings.AKI_LANG_CODE.get(code, code)}"
+    if target == "personalized":
+        return "Personalized"
     return target
 
 
@@ -233,6 +244,12 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if data == "adm:ov":
         await _overview(query, context)
         return
+    if data == "adm:api" or data.startswith("adm:api:"):
+        period = data.rsplit(":", 1)[-1] if ":" in data else "all"
+        if period not in {"day", "week", "month", "all"}:
+            period = "all"
+        await _api_stats(query, context, period)
+        return
     if data == "adm:sess":
         n = sessions(context).active_count
         cfg = settings(context)
@@ -309,6 +326,12 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     if data == "adm:maint":
         await _prompt_admin_input(context, user.id, "maintenance", strings.MAINTENANCE_PROMPT)
+        return
+    if data == "adm:wrap":
+        await _prompt_admin_input(context, user.id, "wrapped_year", strings.WRAPPED_YEAR_PROMPT)
+        return
+    if data.startswith("adm:wrapok:") or data.startswith("adm:wrapno:"):
+        await _handle_wrapped_callback(query, context, data)
         return
     if data.startswith("adm:bt:"):
         await _handle_target_callback(query, context, data)
@@ -600,6 +623,120 @@ async def _broadcast_history(query, context: ContextTypes.DEFAULT_TYPE, page: in
         )
 
 
+async def _handle_wrapped_callback(query, context: ContextTypes.DEFAULT_TYPE, data: str) -> None:
+    action, token = data.rsplit(":", 1)
+    store = context.application.bot_data.setdefault("pending_wrapped", {})
+    now = time.monotonic()
+    for key, value in list(store.items()):
+        if now - value["ts"] > PENDING_BROADCAST_TTL_SECONDS:
+            store.pop(key, None)
+    item = store.pop(token, None)
+    user = query.from_user
+    if item is None or user is None or item["admin_id"] != user.id:
+        if query.message:
+            await query.edit_message_text(strings.BROADCAST_EXPIRED)
+        return
+    if action == "adm:wrapno":
+        if query.message:
+            await query.edit_message_text("Wrapped broadcast cancelled.")
+        return
+    if query.message:
+        await query.edit_message_text(
+            f"Generating and sending {item['year']} Wrapped to {item['count']} users..."
+        )
+    schedule_wrapped_broadcast(
+        context.application,
+        context.bot,
+        admin_id=item["admin_id"],
+        year=item["year"],
+    )
+    logger.info(
+        "Scheduled Wrapped %s for %s users by admin %s",
+        item["year"],
+        item["count"],
+        item["admin_id"],
+    )
+
+
+async def receive_wrapped_year(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str
+) -> None:
+    if not update.message or not update.effective_user:
+        return
+    if not _is_admin(update, context):
+        return
+    text = raw_text.strip()
+    try:
+        year = int(text)
+    except ValueError:
+        await update.message.reply_text("Send a numeric year, e.g. 2026.")
+        return
+    if not 2000 <= year <= 2100:
+        await update.message.reply_text("Year must be between 2000 and 2100.")
+        return
+    database = db(context)
+    start_day, end_day, _, _ = year_bounds(year)
+    user_ids = await database.wrapped_eligible_users(start_day, end_day)
+    if not user_ids:
+        await update.message.reply_text(f"No users have activity for {year} Wrapped.")
+        return
+    admin_user = await database.get_user(update.effective_user.id)
+    preview = (
+        await build_wrapped_message(database, admin_user, year) if admin_user is not None else None
+    )
+    header = f"Preview ({len(user_ids)} users) for {year} Wrapped:"
+    if preview:
+        body = f"{header}\n\n{preview}"
+    else:
+        body = f"{header}\n\n<i>You have no activity for {year}; preview unavailable.</i>"
+    token = secrets.token_hex(4)
+    store = context.application.bot_data.setdefault("pending_wrapped", {})
+    store[token] = {
+        "admin_id": update.effective_user.id,
+        "year": year,
+        "count": len(user_ids),
+        "ts": time.monotonic(),
+    }
+    try:
+        await update.message.reply_text(
+            body,
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton(
+                            f"Send to {len(user_ids)} users",
+                            callback_data=f"adm:wrapok:{token}",
+                        ),
+                        InlineKeyboardButton("Cancel", callback_data=f"adm:wrapno:{token}"),
+                    ]
+                ]
+            ),
+        )
+    except BadRequest as exc:
+        store.pop(token, None)
+        logger.warning("Wrapped preview failed: %s", exc.message)
+        await update.message.reply_text(f"Formatting error: {exc.message}\nTry again.")
+
+
+async def cmd_wrapped(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not update.message or not update.effective_user:
+        return
+    if not _is_admin(update, context):
+        await update.message.reply_text("Unknown command. Try /help")
+        return
+    payload = _command_payload(update)
+    if not payload:
+        await _prompt_admin_input(
+            context,
+            update.effective_user.id,
+            "wrapped_year",
+            strings.WRAPPED_YEAR_PROMPT,
+        )
+        return
+    await receive_wrapped_year(update, context, payload)
+
+
 async def receive_report_reply(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -720,6 +857,100 @@ async def _set_banned_callback(query, context, target_id: int, banned: bool) -> 
         )
 
 
+def _date_bounds(period: str, now: datetime | None = None) -> tuple[str | None, str | None]:
+    if period == "all":
+        return None, None
+    current = now or datetime.now(UTC)
+    today = current.date()
+    if period == "day":
+        start = today
+        end = today + timedelta(days=1)
+    elif period == "week":
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=7)
+    else:
+        start = today.replace(day=1)
+        if today.month == 12:
+            end = date(today.year + 1, 1, 1)
+        else:
+            end = date(today.year, today.month + 1, 1)
+    return start.isoformat(), end.isoformat()
+
+
+def _fmt_latency(value: float) -> str:
+    if value >= 1000:
+        return f"{value / 1000:.2f}s"
+    return f"{value:.0f}ms"
+
+
+async def _api_stats(query, context: ContextTypes.DEFAULT_TYPE, period: str) -> None:
+    database = db(context)
+    labels = {"day": "Today", "week": "This week", "month": "This month", "all": "All time"}
+    start, end = _date_bounds(period)
+    summary = await database.api_summary(start, end)
+    kinds = await database.api_breakdown(start, end)
+    errors = await database.api_errors(start, end)
+    series = await database.api_daily_series(7)
+    lines = [
+        "📈 <b>API statistics</b>\n",
+        f"<i>{labels[period]} · UTC</i>\n\n",
+        "<b>Summary</b>\n",
+        f"• Total calls: <code>{summary['total']}</code>\n",
+        f"• Passed: <code>{summary['ok']}</code> · Failed: <code>{summary['failed']}</code>\n",
+        f"• Success rate: <code>{summary['success_rate']:.1f}%</code>\n",
+        f"• Avg latency: <code>{_fmt_latency(summary['avg_latency_ms'])}</code>\n\n",
+        "<b>By operation</b>\n",
+    ]
+    if kinds:
+        for row in kinds:
+            lines.append(
+                f"• <code>{html.escape(str(row['kind']))}</code>: "
+                f"<code>{row['total']}</code> calls "
+                f"(<code>{row['ok']}</code> ok / <code>{row['failed']}</code> fail) · "
+                f"{row['success_rate']:.1f}% · {_fmt_latency(row['avg_latency_ms'])}\n"
+            )
+    else:
+        lines.append("<i>No API calls recorded in this period.</i>\n")
+    lines.append("\n<b>Top errors</b>\n")
+    if errors:
+        for row in errors:
+            lines.append(
+                f"• <code>{html.escape(str(row['error_type']))}</code>: "
+                f"<code>{row['calls']}</code>\n"
+            )
+    else:
+        lines.append("<i>none</i>\n")
+    if series:
+        lines.append("\n<b>Last 7 days</b>\n")
+        for row in series:
+            lines.append(
+                f"<code>{html.escape(str(row['day']))}</code> · "
+                f"<code>{row['total']}</code> calls · "
+                f"✅ <code>{row['ok']}</code> · ❌ <code>{row['failed']}</code> · "
+                f"{_fmt_latency(row['avg_latency_ms'])}\n"
+            )
+    buttons = []
+    period_row = []
+    for code in ("day", "week", "month", "all"):
+        label = labels[code]
+        if code == period:
+            label = f"[{label}]"
+        period_row.append(InlineKeyboardButton(label, callback_data=f"adm:api:{code}"))
+    buttons.append(period_row)
+    buttons.append(
+        [
+            InlineKeyboardButton("🔄 Refresh", callback_data=f"adm:api:{period}"),
+            InlineKeyboardButton("‹ Admin", callback_data="adm:menu"),
+        ]
+    )
+    if query.message:
+        await query.edit_message_text(
+            "".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
+
+
 async def _overview(query, context: ContextTypes.DEFAULT_TYPE) -> None:
     database = db(context)
     cfg = settings(context)
@@ -758,6 +989,10 @@ async def _overview(query, context: ContextTypes.DEFAULT_TYPE) -> None:
     last_error_type = getattr(game_service, "last_error_type", None)
     error_count = getattr(game_service, "error_count", 0)
     success_count = getattr(game_service, "success_count", 0)
+    api_day = await database.api_summary(*_date_bounds("day", now))
+    api_week = await database.api_summary(*_date_bounds("week", now))
+    api_month = await database.api_summary(*_date_bounds("month", now))
+    api_all = await database.api_summary(None, None)
     backup_line = "disabled"
     if cfg.backup_enabled:
         if backup_at:
@@ -796,6 +1031,15 @@ async def _overview(query, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"<code>{day['wins']}</code> wins · <code>{day['losses']}</code> losses\n"
         f"• This week: <code>{week['starts']}</code> played · "
         f"<code>{week['wins']}</code> wins · <code>{week['losses']}</code> losses\n\n"
+        f"<b>📡 API calls</b>\n"
+        f"• Today: <code>{api_day['total']}</code> "
+        f"(<code>{api_day['ok']}</code> ok / <code>{api_day['failed']}</code> fail)\n"
+        f"• Week: <code>{api_week['total']}</code> "
+        f"(<code>{api_week['ok']}</code> ok / <code>{api_week['failed']}</code> fail)\n"
+        f"• Month: <code>{api_month['total']}</code> "
+        f"(<code>{api_month['ok']}</code> ok / <code>{api_month['failed']}</code> fail)\n"
+        f"• All time: <code>{api_all['total']}</code> · "
+        f"{api_all['success_rate']:.1f}% ok\n\n"
         f"<b>📬 Admin queue</b>\n"
         f"• Open reports: <code>{open_reports}</code>\n"
         f"• Scheduled: <code>{pending_schedule}</code>\n"
@@ -1021,5 +1265,6 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("admin", cmd_admin))
     app.add_handler(CommandHandler("broadcast", cmd_broadcast))
     app.add_handler(CommandHandler("maintenance", cmd_maintenance))
+    app.add_handler(CommandHandler("wrapped", cmd_wrapped))
     app.add_handler(CommandHandler("stats", cmd_stats))
     app.add_handler(CallbackQueryHandler(admin_callback, pattern=r"^adm:"))

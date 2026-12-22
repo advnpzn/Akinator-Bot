@@ -126,6 +126,75 @@ async def deliver_broadcast(
     return result
 
 
+async def deliver_personalized_broadcast(
+    bot: Any,
+    database: Database,
+    *,
+    admin_id: int,
+    messages: list[tuple[int, str]],
+    kind: str = "wrapped",
+    note: str = "",
+) -> BroadcastResult:
+    total = len(messages)
+    broadcast_id = await database.create_broadcast(
+        admin_id,
+        kind,
+        note or kind,
+        total,
+        target="personalized",
+    )
+    sent = blocked = failed = 0
+    status = "completed"
+    try:
+        for user_id, text in messages:
+            try:
+                parse_mode = detect_parse_mode(text)
+                await _send_to_user(bot, user_id, text, parse_mode)
+                sent += 1
+            except Forbidden:
+                blocked += 1
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                failed += 1
+                logger.warning(
+                    "Personalized broadcast #%s failed for user %s: %s",
+                    broadcast_id,
+                    user_id,
+                    type(exc).__name__,
+                )
+    except asyncio.CancelledError:
+        status = "interrupted"
+        raise
+    finally:
+        await database.finish_broadcast(
+            broadcast_id,
+            status,
+            total=total,
+            sent=sent,
+            blocked=blocked,
+            failed=failed,
+        )
+    result = BroadcastResult(
+        broadcast_id=broadcast_id,
+        total=total,
+        sent=sent,
+        blocked=blocked,
+        failed=failed,
+        status=status,
+    )
+    logger.info(
+        "Personalized broadcast #%s (%s) completed: total=%s sent=%s blocked=%s failed=%s",
+        broadcast_id,
+        kind,
+        total,
+        sent,
+        blocked,
+        failed,
+    )
+    return result
+
+
 def schedule_broadcast(
     app: Any,
     bot: Any,

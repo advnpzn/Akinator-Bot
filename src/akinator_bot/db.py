@@ -78,6 +78,9 @@ CREATE TABLE IF NOT EXISTS games (
     questions INTEGER NOT NULL DEFAULT 0,
     chat_id INTEGER,
     challenge_from INTEGER,
+    aki_lang TEXT,
+    aki_theme TEXT,
+    child_mode INTEGER,
     started_at TEXT NOT NULL,
     finished_at TEXT
 );
@@ -121,6 +124,33 @@ CREATE TABLE IF NOT EXISTS service_state (
     value      TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS api_daily (
+    day         TEXT NOT NULL,
+    kind        TEXT NOT NULL,
+    ok          INTEGER NOT NULL,
+    error_type  TEXT NOT NULL DEFAULT '',
+    calls       INTEGER NOT NULL DEFAULT 0,
+    latency_ms  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, kind, ok, error_type)
+);
+CREATE INDEX IF NOT EXISTS idx_api_daily_day ON api_daily(day);
+CREATE TABLE IF NOT EXISTS user_daily_stats (
+    day         TEXT NOT NULL,
+    user_id     INTEGER NOT NULL,
+    started     INTEGER NOT NULL DEFAULT 0,
+    correct     INTEGER NOT NULL DEFAULT 0,
+    wrong       INTEGER NOT NULL DEFAULT 0,
+    cancelled   INTEGER NOT NULL DEFAULT 0,
+    expired     INTEGER NOT NULL DEFAULT 0,
+    failed      INTEGER NOT NULL DEFAULT 0,
+    blocked     INTEGER NOT NULL DEFAULT 0,
+    soundlike   INTEGER NOT NULL DEFAULT 0,
+    questions   INTEGER NOT NULL DEFAULT 0,
+    api_calls   INTEGER NOT NULL DEFAULT 0,
+    api_failed  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_daily_user_day ON user_daily_stats(user_id, day);
 CREATE TABLE IF NOT EXISTS scheduled_broadcasts (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     created_at  TEXT NOT NULL,
@@ -316,6 +346,9 @@ class Database:
         await self._ensure_column("users", "is_banned", "INTEGER NOT NULL DEFAULT 0")
         await self._ensure_column("games", "chat_id", "INTEGER")
         await self._ensure_column("games", "challenge_from", "INTEGER")
+        await self._ensure_column("games", "aki_lang", "TEXT")
+        await self._ensure_column("games", "aki_theme", "TEXT")
+        await self._ensure_column("games", "child_mode", "INTEGER")
         await self._ensure_column("reports", "admin_reply", "TEXT")
         await self._ensure_column("reports", "replied_at", "TEXT")
         await self._ensure_column("broadcasts", "target", "TEXT NOT NULL DEFAULT 'all'")
@@ -325,6 +358,59 @@ class Database:
         await self._db.execute(
             "CREATE INDEX IF NOT EXISTS idx_games_chat_started ON games(chat_id, started_at DESC)"
         )
+        await self._backfill_user_daily()
+
+    async def _backfill_user_daily(self) -> None:
+        assert self._db is not None
+        async with self._db.execute(
+            "SELECT value FROM service_state WHERE key='backfill_user_daily_v1'"
+        ) as cur:
+            if await cur.fetchone() is not None:
+                return
+        await self._db.execute(
+            """
+            INSERT INTO user_daily_stats(
+                day, user_id, started, correct, wrong, cancelled, expired,
+                failed, blocked, soundlike, questions
+            )
+            SELECT day, user_id, SUM(started), SUM(correct), SUM(wrong),
+                   SUM(cancelled), SUM(expired), SUM(failed), SUM(blocked),
+                   SUM(soundlike), SUM(questions)
+            FROM (
+                SELECT substr(started_at, 1, 10) AS day, user_id,
+                       1 AS started, 0 AS correct, 0 AS wrong, 0 AS cancelled,
+                       0 AS expired, 0 AS failed, 0 AS blocked, 0 AS soundlike,
+                       questions AS questions
+                FROM games WHERE started_at IS NOT NULL
+                UNION ALL
+                SELECT substr(finished_at, 1, 10) AS day, user_id,
+                       0 AS started,
+                       CASE WHEN status='correct' THEN 1 ELSE 0 END,
+                       CASE WHEN status='wrong' THEN 1 ELSE 0 END,
+                       CASE WHEN status='cancelled' THEN 1 ELSE 0 END,
+                       CASE WHEN status='expired' THEN 1 ELSE 0 END,
+                       CASE WHEN status='failed' THEN 1 ELSE 0 END,
+                       CASE WHEN status='blocked' THEN 1 ELSE 0 END,
+                       CASE WHEN status='soundlike' THEN 1 ELSE 0 END,
+                       0 AS questions
+                FROM games WHERE finished_at IS NOT NULL
+            )
+            GROUP BY day, user_id
+            ON CONFLICT(day, user_id) DO UPDATE SET
+                started=excluded.started, correct=excluded.correct,
+                wrong=excluded.wrong, cancelled=excluded.cancelled,
+                expired=excluded.expired, failed=excluded.failed,
+                blocked=excluded.blocked, soundlike=excluded.soundlike,
+                questions=excluded.questions
+            """
+        )
+        await self._db.execute(
+            "INSERT INTO service_state(key,value,updated_at) "
+            "VALUES('backfill_user_daily_v1','1',?)",
+            (_utc_now(),),
+        )
+        await self._db.commit()
+        logger.info("backfilled user_daily_stats from games")
 
     @serialized
     async def close(self) -> None:
@@ -771,6 +857,180 @@ class Database:
         )
         await self.conn.commit()
 
+    _USER_DAILY_COLUMNS = frozenset(
+        {
+            "started",
+            "correct",
+            "wrong",
+            "cancelled",
+            "expired",
+            "failed",
+            "blocked",
+            "soundlike",
+            "questions",
+            "api_calls",
+            "api_failed",
+        }
+    )
+
+    async def _bump_user_daily(self, day: str, user_id: int, **deltas: int) -> None:
+        cols = {
+            key: int(value)
+            for key, value in deltas.items()
+            if value and key in self._USER_DAILY_COLUMNS
+        }
+        if not cols:
+            return
+        keys = list(cols)
+        values = [cols[key] for key in keys]
+        placeholders = ",".join("?" for _ in keys)
+        updates = ",".join(f"{key}=MAX(0,{key}+excluded.{key})" for key in keys)
+        await self.conn.execute(
+            f"INSERT INTO user_daily_stats(day,user_id,{','.join(keys)}) "
+            f"VALUES(?,?,{placeholders}) ON CONFLICT(day,user_id) DO UPDATE SET {updates}",
+            (day, user_id, *values),
+        )
+
+    @serialized
+    async def record_api_call(
+        self,
+        day: str,
+        kind: str,
+        ok: bool,
+        latency_ms: int,
+        error_type: str = "",
+        user_id: int | None = None,
+    ) -> None:
+        async with self.transaction():
+            await self.conn.execute(
+                "INSERT INTO api_daily(day,kind,ok,error_type,calls,latency_ms) "
+                "VALUES(?,?,?,?,1,?) "
+                "ON CONFLICT(day,kind,ok,error_type) DO UPDATE SET "
+                "calls=calls+1, latency_ms=latency_ms+excluded.latency_ms",
+                (day, kind, 1 if ok else 0, error_type or "", max(0, int(latency_ms))),
+            )
+            if user_id is not None:
+                await self._bump_user_daily(
+                    day,
+                    user_id,
+                    api_calls=1,
+                    api_failed=0 if ok else 1,
+                )
+
+    @staticmethod
+    def _api_where(start_day: str | None, end_day: str | None) -> tuple[str, tuple[Any, ...]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if start_day is not None:
+            clauses.append("day >= ?")
+            params.append(start_day)
+        if end_day is not None:
+            clauses.append("day < ?")
+            params.append(end_day)
+        return (" WHERE " + " AND ".join(clauses)) if clauses else "", tuple(params)
+
+    @serialized
+    async def api_summary(
+        self, start_day: str | None = None, end_day: str | None = None
+    ) -> dict[str, Any]:
+        where, params = self._api_where(start_day, end_day)
+        async with self.conn.execute(
+            "SELECT COALESCE(SUM(calls), 0) AS total, "
+            "COALESCE(SUM(CASE WHEN ok=1 THEN calls ELSE 0 END), 0) AS ok, "
+            "COALESCE(SUM(CASE WHEN ok=0 THEN calls ELSE 0 END), 0) AS failed, "
+            "COALESCE(SUM(latency_ms), 0) AS latency_ms "
+            f"FROM api_daily{where}",
+            params,
+        ) as cur:
+            row = await cur.fetchone()
+        total = int(row["total"] or 0)
+        ok = int(row["ok"] or 0)
+        failed = int(row["failed"] or 0)
+        latency = int(row["latency_ms"] or 0)
+        return {
+            "total": total,
+            "ok": ok,
+            "failed": failed,
+            "latency_ms": latency,
+            "success_rate": (100.0 * ok / total) if total else 0.0,
+            "avg_latency_ms": (latency / total) if total else 0.0,
+        }
+
+    @serialized
+    async def api_breakdown(
+        self, start_day: str | None = None, end_day: str | None = None
+    ) -> list[dict[str, Any]]:
+        where, params = self._api_where(start_day, end_day)
+        async with self.conn.execute(
+            "SELECT kind, COALESCE(SUM(calls), 0) AS total, "
+            "COALESCE(SUM(CASE WHEN ok=1 THEN calls ELSE 0 END), 0) AS ok, "
+            "COALESCE(SUM(CASE WHEN ok=0 THEN calls ELSE 0 END), 0) AS failed, "
+            "COALESCE(SUM(latency_ms), 0) AS latency_ms "
+            f"FROM api_daily{where} GROUP BY kind ORDER BY total DESC, kind",
+            params,
+        ) as cur:
+            rows = await cur.fetchall()
+        result: list[dict[str, Any]] = []
+        for row in rows:
+            total = int(row["total"] or 0)
+            ok = int(row["ok"] or 0)
+            result.append(
+                {
+                    "kind": row["kind"],
+                    "total": total,
+                    "ok": ok,
+                    "failed": int(row["failed"] or 0),
+                    "latency_ms": int(row["latency_ms"] or 0),
+                    "success_rate": (100.0 * ok / total) if total else 0.0,
+                    "avg_latency_ms": (int(row["latency_ms"] or 0) / total) if total else 0.0,
+                }
+            )
+        return result
+
+    @serialized
+    async def api_errors(
+        self,
+        start_day: str | None = None,
+        end_day: str | None = None,
+        *,
+        limit: int = 6,
+    ) -> list[dict[str, Any]]:
+        where, params = self._api_where(start_day, end_day)
+        prefix = " WHERE ok=0 AND error_type != ''"
+        clause = prefix + (" AND " + where.removeprefix(" WHERE ") if where else "")
+        async with self.conn.execute(
+            "SELECT error_type, COALESCE(SUM(calls), 0) AS calls "
+            f"FROM api_daily{clause} GROUP BY error_type ORDER BY calls DESC LIMIT ?",
+            (*params, limit),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [dict(row) for row in rows]
+
+    @serialized
+    async def api_daily_series(self, limit: int = 7) -> list[dict[str, Any]]:
+        async with self.conn.execute(
+            "SELECT day, COALESCE(SUM(calls), 0) AS total, "
+            "COALESCE(SUM(CASE WHEN ok=1 THEN calls ELSE 0 END), 0) AS ok, "
+            "COALESCE(SUM(CASE WHEN ok=0 THEN calls ELSE 0 END), 0) AS failed, "
+            "COALESCE(SUM(latency_ms), 0) AS latency_ms "
+            "FROM api_daily GROUP BY day ORDER BY day DESC LIMIT ?",
+            (limit,),
+        ) as cur:
+            rows = await cur.fetchall()
+        result = []
+        for row in rows:
+            total = int(row["total"] or 0)
+            result.append(
+                {
+                    "day": row["day"],
+                    "total": total,
+                    "ok": int(row["ok"] or 0),
+                    "failed": int(row["failed"] or 0),
+                    "avg_latency_ms": (int(row["latency_ms"] or 0) / total if total else 0.0),
+                }
+            )
+        return result
+
     @serialized
     async def leaderboard(
         self,
@@ -927,6 +1187,9 @@ class Database:
         *,
         chat_id: int | None = None,
         challenge_from: int | None = None,
+        aki_lang: str | None = None,
+        aki_theme: str | None = None,
+        child_mode: bool | None = None,
     ) -> bool:
         today = datetime.now(UTC).date()
         today_s = today.isoformat()
@@ -934,9 +1197,19 @@ class Database:
         async with self.transaction():
             cursor = await self.conn.execute(
                 "INSERT INTO games"
-                "(session_id,user_id,status,started_at,chat_id,challenge_from) "
-                "VALUES(?,?,'playing',?,?,?) ON CONFLICT(session_id) DO NOTHING",
-                (sid, user_id, _utc_now(), chat_id, challenge_from),
+                "(session_id,user_id,status,started_at,chat_id,challenge_from,"
+                "aki_lang,aki_theme,child_mode) "
+                "VALUES(?,?,'playing',?,?,?,?,?,?) ON CONFLICT(session_id) DO NOTHING",
+                (
+                    sid,
+                    user_id,
+                    _utc_now(),
+                    chat_id,
+                    challenge_from,
+                    aki_lang,
+                    aki_theme,
+                    None if child_mode is None else (1 if child_mode else 0),
+                ),
             )
             if not cursor.rowcount:
                 return False
@@ -965,6 +1238,7 @@ class Database:
                 "INSERT INTO events(ts,event_type,user_id,detail) VALUES(?,'game_start',?,?)",
                 (_utc_now(), user_id, sid),
             )
+            await self._bump_user_daily(today_s, user_id, started=1)
             return True
 
     @serialized
@@ -984,6 +1258,17 @@ class Database:
                 "WHERE user_id=(SELECT user_id FROM games WHERE session_id=?)",
                 (delta, sid),
             )
+            if delta:
+                async with self.conn.execute(
+                    "SELECT user_id FROM games WHERE session_id=?", (sid,)
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is not None:
+                    await self._bump_user_daily(
+                        datetime.now(UTC).date().isoformat(),
+                        int(row["user_id"]),
+                        questions=delta,
+                    )
             if outcome is not None:
                 await self._finish_game(sid, outcome)
             return True
@@ -1004,12 +1289,16 @@ class Database:
             "soundlike",
         }:
             raise ValueError("Invalid game outcome")
+        finished_at = _utc_now()
         cursor = await self.conn.execute(
             "UPDATE games SET status=?, finished_at=? WHERE session_id=? AND finished_at IS NULL",
-            (outcome, _utc_now(), sid),
+            (outcome, finished_at, sid),
         )
         if not cursor.rowcount:
             return False
+        async with self.conn.execute("SELECT user_id FROM games WHERE session_id=?", (sid,)) as cur:
+            row = await cur.fetchone()
+        user_id = int(row["user_id"]) if row is not None else None
         if outcome in {"correct", "wrong"}:
             column = "correct_guess" if outcome == "correct" else "wrong_guess"
             await self.conn.execute(
@@ -1023,6 +1312,12 @@ class Database:
             "SELECT ?,?,user_id,session_id FROM games WHERE session_id=?",
             (_utc_now(), "game_" + outcome, sid),
         )
+        if user_id is not None:
+            await self._bump_user_daily(
+                datetime.now(UTC).date().isoformat(),
+                user_id,
+                **{outcome: 1},
+            )
         return True
 
     @serialized
@@ -1080,7 +1375,114 @@ class Database:
         return int(row["c"]) if row else 0
 
     @serialized
-    async def prune(self, days: int) -> None:
+    async def wrapped_eligible_users(self, start_day: str, end_day: str) -> list[int]:
+        async with self.conn.execute(
+            """
+            SELECT user_id FROM user_daily_stats
+            WHERE day >= ? AND day < ?
+            GROUP BY user_id
+            HAVING SUM(started) + SUM(correct) + SUM(wrong) + SUM(questions) > 0
+            ORDER BY user_id
+            """,
+            (start_day, end_day),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [int(r["user_id"]) for r in rows]
+
+    @serialized
+    async def user_period_stats(self, user_id: int, start_day: str, end_day: str) -> dict[str, Any]:
+        async with self.conn.execute(
+            """
+            SELECT
+                COALESCE(SUM(started), 0) AS started,
+                COALESCE(SUM(correct), 0) AS correct,
+                COALESCE(SUM(wrong), 0) AS wrong,
+                COALESCE(SUM(cancelled), 0) AS cancelled,
+                COALESCE(SUM(expired), 0) AS expired,
+                COALESCE(SUM(failed), 0) AS failed,
+                COALESCE(SUM(blocked), 0) AS blocked,
+                COALESCE(SUM(soundlike), 0) AS soundlike,
+                COALESCE(SUM(questions), 0) AS questions,
+                COALESCE(SUM(api_calls), 0) AS api_calls,
+                COALESCE(SUM(api_failed), 0) AS api_failed,
+                COUNT(DISTINCT CASE
+                    WHEN started + correct + wrong + questions > 0 THEN day
+                END) AS active_days,
+                MIN(CASE WHEN started + correct + wrong + questions > 0 THEN day END)
+                    AS first_day,
+                MAX(CASE WHEN started + correct + wrong + questions > 0 THEN day END)
+                    AS last_day
+            FROM user_daily_stats
+            WHERE user_id = ? AND day >= ? AND day < ?
+            """,
+            (user_id, start_day, end_day),
+        ) as cur:
+            row = await cur.fetchone()
+        return {
+            key: int(row[key] or 0) for key in row.keys() if key not in {"first_day", "last_day"}
+        } | {
+            "first_day": row["first_day"],
+            "last_day": row["last_day"],
+        }
+
+    @serialized
+    async def user_active_days(self, user_id: int, start_day: str, end_day: str) -> list[str]:
+        async with self.conn.execute(
+            """
+            SELECT day FROM user_daily_stats
+            WHERE user_id = ? AND day >= ? AND day < ?
+              AND started + correct + wrong + questions > 0
+            ORDER BY day
+            """,
+            (user_id, start_day, end_day),
+        ) as cur:
+            rows = await cur.fetchall()
+        return [str(r["day"]) for r in rows]
+
+    @serialized
+    async def user_favorite_theme(self, user_id: int, start_iso: str, end_iso: str) -> str | None:
+        async with self.conn.execute(
+            """
+            SELECT COALESCE(NULLIF(aki_theme, ''), 'c') AS theme, COUNT(*) AS c
+            FROM games WHERE user_id = ? AND started_at >= ? AND started_at < ?
+            GROUP BY theme ORDER BY c DESC, theme LIMIT 1
+            """,
+            (user_id, start_iso, end_iso),
+        ) as cur:
+            row = await cur.fetchone()
+        return str(row["theme"]) if row else None
+
+    @serialized
+    async def user_favorite_language(
+        self, user_id: int, start_iso: str, end_iso: str
+    ) -> str | None:
+        async with self.conn.execute(
+            """
+            SELECT COALESCE(NULLIF(aki_lang, ''), 'en') AS lang, COUNT(*) AS c
+            FROM games WHERE user_id = ? AND started_at >= ? AND started_at < ?
+            GROUP BY lang ORDER BY c DESC, lang LIMIT 1
+            """,
+            (user_id, start_iso, end_iso),
+        ) as cur:
+            row = await cur.fetchone()
+        return str(row["lang"]) if row else None
+
+    @serialized
+    async def user_fastest_win(self, user_id: int, start_iso: str, end_iso: str) -> int | None:
+        async with self.conn.execute(
+            """
+            SELECT MIN(questions) AS fastest FROM games
+            WHERE user_id = ? AND status = 'correct'
+              AND finished_at >= ? AND finished_at < ?
+            """,
+            (user_id, start_iso, end_iso),
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["fastest"]) if row and row["fastest"] is not None else None
+
+    @serialized
+    async def prune(self, days: int, game_days: int | None = None) -> None:
+        keep_games = game_days if game_days is not None else max(days, 400)
         async with self.transaction():
             await self.conn.execute(
                 "DELETE FROM events WHERE ts < strftime('%Y-%m-%dT%H:%M:%S','now',?)",
@@ -1088,7 +1490,7 @@ class Database:
             )
             await self.conn.execute(
                 "DELETE FROM games WHERE finished_at < strftime('%Y-%m-%dT%H:%M:%S','now',?)",
-                (f"-{days} days",),
+                (f"-{keep_games} days",),
             )
 
     @serialized

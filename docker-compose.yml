@@ -1,7 +1,7 @@
 services:
   bot:
     build: .
-    image: akinator-bot:3.3.1
+    image: akinator-bot:3.4.0
     restart: unless-stopped
     init: true
     env_file: ${BOT_ENV_FILE:-.env}

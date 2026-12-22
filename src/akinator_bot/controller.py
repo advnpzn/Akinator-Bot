@@ -79,6 +79,9 @@ class GameController:
                     session.user_id,
                     chat_id=session.chat_id,
                     challenge_from=session.challenge_from,
+                    aki_lang=session.language,
+                    aki_theme=session.theme,
+                    child_mode=session.child_mode,
                 ):
                     raise RuntimeError("Game was already started")
             except Exception as exc:

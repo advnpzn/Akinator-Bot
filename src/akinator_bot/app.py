@@ -40,7 +40,9 @@ async def maintenance(app: Application) -> None:
             for chat_id in list(app.chat_data):
                 app.drop_chat_data(chat_id)
             if ticks % 120 == 0:
-                await app.bot_data["db"].prune(settings.event_retention_days)
+                await app.bot_data["db"].prune(
+                    settings.event_retention_days, settings.game_retention_days
+                )
             # A local health check: event loop + maintenance/database readiness.
             # It deliberately does not imply upstream service availability.
             settings.health_path.touch()
@@ -143,7 +145,7 @@ def build_app(settings: Settings | None = None) -> Application:
     sessions = SessionManager(
         ttl_seconds=settings.session_ttl_seconds, max_sessions=settings.max_concurrent_games
     )
-    games = GameService(settings)
+    games = GameService(settings, database)
     renderer = Renderer(settings)
     app = (
         Application.builder()

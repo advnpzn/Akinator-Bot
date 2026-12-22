@@ -14,6 +14,10 @@ It does not claim million-user concurrency or automatic horizontal scaling.
   retry-after, failure accounting, targeting, and HTML parse-mode detection.
 - `automation.py`: dispatches due scheduled broadcasts, daily leaderboard
   digests, and retained SQLite backups from the maintenance loop.
+- `wrapped.py` / `api_daily` + `user_daily_stats` tables: aggregate upstream API
+  telemetry and per-user daily gameplay activity for engineering stats and
+  personalized yearly Wrapped broadcasts. Analytics contain counts/latencies,
+  never message or report contents.
 - `i18n.py`: small UI translation catalog (question language remains separate).
 - `handlers/report.py`, `handlers/pending.py`, `handlers/history.py`,
   `handlers/admin.py`: user error reports/replies, single pending text prompts,
