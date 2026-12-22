@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS games (
     aki_lang TEXT,
     aki_theme TEXT,
     child_mode INTEGER,
+    guess TEXT,
     started_at TEXT NOT NULL,
     finished_at TEXT
 );
@@ -364,6 +365,7 @@ class Database:
         await self._ensure_column("games", "aki_lang", "TEXT")
         await self._ensure_column("games", "aki_theme", "TEXT")
         await self._ensure_column("games", "child_mode", "INTEGER")
+        await self._ensure_column("games", "guess", "TEXT")
         await self._ensure_column("reports", "admin_reply", "TEXT")
         await self._ensure_column("reports", "replied_at", "TEXT")
         await self._ensure_column("broadcasts", "target", "TEXT NOT NULL DEFAULT 'all'")
@@ -1291,13 +1293,20 @@ class Database:
 
     @serialized
     async def record_action(
-        self, sid: str, revision: int, delta: int, status: str, outcome: str | None = None
+        self,
+        sid: str,
+        revision: int,
+        delta: int,
+        status: str,
+        outcome: str | None = None,
+        *,
+        guess: str | None = None,
     ) -> bool:
         async with self.transaction():
             cursor = await self.conn.execute(
-                "UPDATE games SET revision=revision+1, questions=MAX(0,questions+?), status=? "
-                "WHERE session_id=? AND revision=? AND finished_at IS NULL",
-                (delta, status, sid, revision),
+                "UPDATE games SET revision=revision+1, questions=MAX(0,questions+?), status=?, "
+                "guess=? WHERE session_id=? AND revision=? AND finished_at IS NULL",
+                (delta, status, guess, sid, revision),
             )
             if not cursor.rowcount:
                 return False
@@ -1371,7 +1380,7 @@ class Database:
     @serialized
     async def list_user_games(self, user_id: int, limit: int = 8) -> list[dict[str, Any]]:
         async with self.conn.execute(
-            "SELECT session_id, status, questions, started_at, finished_at, chat_id "
+            "SELECT session_id, status, questions, guess, started_at, finished_at, chat_id "
             "FROM games WHERE user_id = ? ORDER BY started_at DESC LIMIT ?",
             (user_id, limit),
         ) as cur:
@@ -1381,7 +1390,7 @@ class Database:
     @serialized
     async def get_last_finished_game(self, user_id: int) -> dict[str, Any] | None:
         async with self.conn.execute(
-            "SELECT session_id, status, questions, started_at, finished_at "
+            "SELECT session_id, status, questions, guess, started_at, finished_at "
             "FROM games WHERE user_id = ? AND status IN ('correct', 'wrong') "
             "ORDER BY finished_at DESC LIMIT 1",
             (user_id,),

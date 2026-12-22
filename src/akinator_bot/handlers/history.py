@@ -9,6 +9,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 from akinator_bot.handlers.common import db, ensure_user
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import back_keyboard
+from akinator_bot.presentation import escaped
 
 
 async def render_history_text(database, user_id: int, lang: str = "en") -> str:
@@ -20,7 +21,12 @@ async def render_history_text(database, user_id: int, lang: str = "en") -> str:
     for row in rows:
         # Unfinished games store their phase, such as a guess waiting for an answer.
         status = str(row.get("status") or "failed") if row.get("finished_at") else "playing"
-        status_text = t(lang, f"GAME_STATUS_{status}")
+        # Games from before names were stored keep the plain status.
+        status_text = (
+            f"✅ <b>{escaped(row['guess'], 100)}</b>"
+            if row.get("guess")
+            else t(lang, f"GAME_STATUS_{status}")
+        )
         when = str(row.get("started_at") or "")[:16].replace("T", " ")
         lines.append(
             t(

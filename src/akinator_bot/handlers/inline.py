@@ -16,7 +16,7 @@ from telegram import (
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, InlineQueryHandler
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import challenge_code, ensure_user, sessions
+from akinator_bot.handlers.common import challenge_code, db, ensure_user, sessions
 from akinator_bot.handlers.play import controller
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
@@ -46,6 +46,13 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             current_streak=user.current_streak,
             longest_streak=user.longest_streak,
         )
+        last_game = await db(context).get_last_finished_game(owner.id)
+        if last_game and last_game["guess"]:
+            text = (
+                t(lang, "AKI_GUESSED", name=escaped(last_game["guess"], 200))
+                + f" ({t(lang, 'LEAD_TITLE_total_questions')}: {last_game['questions']})\n\n"
+                + text
+            )
         await query.answer(
             [
                 InlineQueryResultArticle(

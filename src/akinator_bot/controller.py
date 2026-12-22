@@ -178,12 +178,14 @@ class GameController:
                 else:
                     await self.games.answer(session, choice)
                     delta = -1 if choice == "b" and session.questions else 0 if choice == "b" else 1
+                outcome = self.outcome(session) if session.phase == GamePhase.DONE else None
                 if not await self.db.record_action(
                     session.session_id,
                     revision,
                     delta,
                     session.phase.value,
-                    self.outcome(session) if session.phase == GamePhase.DONE else None,
+                    outcome,
+                    guess=session.aki.name_proposition if outcome == "correct" else None,
                 ):
                     raise RuntimeError("Game revision could not be committed")
                 session.revision += 1
