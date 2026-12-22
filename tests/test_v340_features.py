@@ -4,12 +4,37 @@ import httpx
 
 from akinator_bot.broadcast import deliver_personalized_broadcast
 from akinator_bot.game import GameService
+from akinator_bot.i18n import t
 from akinator_bot.wrapped import (
     build_wrapped_batch,
     build_wrapped_message,
     longest_streak,
     year_bounds,
 )
+
+
+def test_translation_accepts_lang_placeholder_without_kwarg_collision():
+    rendered = t(
+        "en",
+        "ME_MSG",
+        name="Alice",
+        username="alice",
+        user_id=1,
+        lang="English",
+        theme="Characters",
+        child="on",
+        ui_lang="English",
+        total=1,
+        correct=1,
+        wrong=0,
+        unfinished=0,
+        questions=2,
+        win_rate=100.0,
+        current_streak=1,
+        longest_streak=1,
+    )
+    assert "Alice" in rendered and "English" in rendered
+    assert "Language" in t("en", "UI_LANG_SET", lang="English")
 
 
 async def test_api_metrics_aggregate_by_period_kind_error(database):

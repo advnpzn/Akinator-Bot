@@ -593,9 +593,9 @@ def normalize_ui_lang(lang: str | None) -> str:
     return lang if lang in UI_LANGUAGES else "en"
 
 
-def t(lang: str | None, key: str, **kwargs: object) -> str:
-    code = normalize_ui_lang(lang)
-    template = _CATALOG.get(code, {}).get(key)
+def t(code: str | None, key: str, **kwargs: object) -> str:
+    normalized = normalize_ui_lang(code)
+    template = _CATALOG.get(normalized, {}).get(key)
     if template is None:
         template = _CATALOG["en"].get(key, key)
     return template.format(**kwargs) if kwargs else template
