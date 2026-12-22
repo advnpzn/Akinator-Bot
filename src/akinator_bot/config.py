@@ -91,7 +91,6 @@ class Settings:
     backup_dir: Path | None = None
     leaderboard_broadcast_enabled: bool = False
     leaderboard_broadcast_hour: int = 20
-    rich_inline_enabled: bool = True
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -157,7 +156,6 @@ class Settings:
             ),
             leaderboard_broadcast_enabled=_bool(os.getenv("LEADERBOARD_BROADCAST_ENABLED"), False),
             leaderboard_broadcast_hour=_hour("LEADERBOARD_BROADCAST_HOUR", 20),
-            rich_inline_enabled=_bool(os.getenv("RICH_INLINE_ENABLED"), True),
         )
 
 

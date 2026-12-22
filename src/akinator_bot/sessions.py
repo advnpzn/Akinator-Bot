@@ -44,7 +44,6 @@ class GameSession:
     chat_id: int | None = None
     message_id: int | None = None
     inline_message_id: str | None = None
-    rich_inline: bool = False
     created_at: float = field(default_factory=time.monotonic)
     last_active: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -77,7 +76,6 @@ class SessionManager:
         chat_id: int | None = None,
         message_id: int | None = None,
         inline_message_id: str | None = None,
-        rich_inline: bool = False,
         phase: GamePhase = GamePhase.PENDING,
     ) -> GameSession:
         async with self._global:
@@ -99,7 +97,6 @@ class SessionManager:
                 chat_id=chat_id,
                 message_id=message_id,
                 inline_message_id=inline_message_id,
-                rich_inline=rich_inline,
                 phase=phase,
             )
             self._sessions[sid] = session

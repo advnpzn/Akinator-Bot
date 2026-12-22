@@ -15,8 +15,6 @@ It does not claim million-user concurrency or automatic horizontal scaling.
 - `automation.py`: dispatches due scheduled broadcasts, daily leaderboard
   digests, and retained SQLite backups from the maintenance loop.
 - `i18n.py`: small UI translation catalog (question language remains separate).
-- `rich_inline.py`: raw Bot API helpers for rich inline gameplay (`InputRichMessageContent`
-  and `rich_message` edits) with graceful fallback to regular inline keyboards.
 - `handlers/report.py`, `handlers/pending.py`, `handlers/history.py`,
   `handlers/admin.py`: user error reports/replies, single pending text prompts,
   game history, moderation, and the admin panel (status, reports, broadcast
