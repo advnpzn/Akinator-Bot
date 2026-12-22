@@ -14,7 +14,12 @@ from telegram import InputFile, InputMediaPhoto, LinkPreviewOptions, Message
 from telegram.error import BadRequest
 
 from akinator_bot.config import Settings
-from akinator_bot.keyboards import play_again_keyboard, play_keyboard, win_keyboard
+from akinator_bot.i18n import t
+from akinator_bot.keyboards import (
+    play_keyboard,
+    result_keyboard,
+    win_keyboard,
+)
 from akinator_bot.sessions import GamePhase, GameSession
 
 logger = logging.getLogger(__name__)
@@ -32,27 +37,34 @@ class Screen:
 
 
 def game_screen(session: GameSession, assets: Path) -> Screen:
+    lang = session.ui_lang
     aki = session.aki
     if aki is None:
-        return Screen("This game has ended. Use /play to start again.", assets / "aki_defeat.png")
+        return Screen(t(lang, "GAME_ENDED"), assets / "aki_defeat.png")
     if session.phase == GamePhase.DONE:
         if aki.child_mode_blocked:
-            text = "This character is hidden by child mode. Start a new game or change /childmode."
+            text = t(lang, "CHILD_BLOCKED")
         elif aki.soundlike:
-            text = "Akinator has no more guesses. Thanks for playing!"
+            text = t(lang, "SOUNDLIKE")
         elif aki.win:
-            text = f"Akinator guessed <b>{escaped(aki.name_proposition, 200)}</b>!"
+            text = t(lang, "AKI_GUESSED", name=escaped(aki.name_proposition, 200))
         else:
-            text = "The game has ended. Thanks for playing!"
+            text = t(lang, "GAME_ENDED_THANKS")
         return Screen(
-            text, assets / ("aki_win.png" if aki.win else "aki_defeat.png"), play_again_keyboard()
+            text,
+            assets / ("aki_win.png" if aki.win else "aki_defeat.png"),
+            result_keyboard(lang),
         )
     if session.phase == GamePhase.PROPOSITION:
         return Screen(
-            f"Is it <b>{escaped(aki.name_proposition, 200)}</b>?\n"
-            f"<i>{escaped(aki.description_proposition, 300)}</i>",
+            t(
+                lang,
+                "IS_IT",
+                name=escaped(aki.name_proposition, 200),
+                desc=escaped(aki.description_proposition, 300),
+            ),
             aki.photo or assets / "aki_win.png",
-            win_keyboard(session.session_id, session.revision),
+            win_keyboard(session.session_id, session.revision, lang),
         )
     try:
         progress = max(0, min(100, float(aki.progression or 0)))
@@ -60,9 +72,11 @@ def game_screen(session: GameSession, assets: Path) -> Screen:
     except (TypeError, ValueError):
         progress, step = 0, 1
     return Screen(
-        f"<b>Q{step}</b> | {progress:.0f}%\n\n{escaped(aki.question, 500)}",
+        t(lang, "QUESTION_HEADER", step=step, progress=progress)
+        + "\n\n"
+        + escaped(aki.question, 500),
         aki.akinator_image_url or assets / "aki_01.png",
-        play_keyboard(session.session_id, session.revision),
+        play_keyboard(session.session_id, session.revision, lang),
     )
 
 
@@ -145,10 +159,10 @@ class Renderer:
         except httpx.HTTPError:
             return None
 
-    async def send_loading(self, bot, chat_id: int) -> Message:
+    async def send_loading(self, bot, chat_id: int, lang: str = "en") -> Message:
         path = self.settings.assets_dir / "aki_01.png"
         result = await bot.send_photo(
-            chat_id=chat_id, photo=self.photo(path), caption="Starting your game..."
+            chat_id=chat_id, photo=self.photo(path), caption=t(lang, "STARTING_GAME")
         )
         self.remember(path, result)
         return result

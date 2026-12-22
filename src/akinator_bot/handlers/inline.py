@@ -5,6 +5,8 @@ from __future__ import annotations
 import uuid
 
 from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
     InlineQueryResultArticle,
     InlineQueryResultsButton,
     InputTextMessageContent,
@@ -16,6 +18,7 @@ from telegram.ext import Application, CallbackQueryHandler, ContextTypes, Inline
 from akinator_bot import strings
 from akinator_bot.handlers.common import ensure_user, sessions
 from akinator_bot.handlers.play import controller
+from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
 from akinator_bot.presentation import Screen, escaped
 from akinator_bot.sessions import CapacityError, GamePhase
@@ -26,6 +29,48 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     query = update.inline_query
     owner = update.effective_user
     if not query or not owner:
+        return
+    user = await ensure_user(update, context)
+    lang = user.ui_lang
+    if query.query.strip().lower().startswith("result"):
+        bot_username = context.bot.username or "bot"
+        challenge_url = f"https://t.me/{bot_username}?start=challenge_{owner.id}"
+        play_url = f"https://t.me/{bot_username}?start=play"
+        text = t(
+            lang,
+            "SHARE_RESULT_TEXT",
+            total=user.total_guess,
+            correct=user.correct_guess,
+            win_rate=user.win_rate,
+            current_streak=user.current_streak,
+            longest_streak=user.longest_streak,
+        )
+        await query.answer(
+            [
+                InlineQueryResultArticle(
+                    id=uuid.uuid4().hex,
+                    title=t(lang, "SHARE_RESULT_TITLE"),
+                    description=t(lang, "SHARE_RESULT_DESC"),
+                    input_message_content=InputTextMessageContent(
+                        text,
+                        parse_mode="HTML",
+                        link_preview_options=LinkPreviewOptions(is_disabled=True),
+                    ),
+                    reply_markup=InlineKeyboardMarkup(
+                        [
+                            [
+                                InlineKeyboardButton(
+                                    t(lang, "CHALLENGE_BUTTON"), url=challenge_url
+                                ),
+                                InlineKeyboardButton(t(lang, "PLAY_BUTTON"), url=play_url),
+                            ]
+                        ]
+                    ),
+                )
+            ],
+            cache_time=0,
+            is_personal=True,
+        )
         return
     label = (
         "@" + escaped(owner.username) if owner.username else escaped(owner.first_name or "player")
@@ -78,12 +123,16 @@ async def inline_start_callback(update: Update, context: ContextTypes.DEFAULT_TY
         await query.answer("This invitation expired. Share a new game.", show_alert=True)
         return
     user = await ensure_user(update, context)
+    if user.is_banned:
+        await query.answer(t(user.ui_lang, "BANNED"), show_alert=True)
+        return
     try:
         session = await sessions(context).create(
             owner_id,
             language=user.aki_lang,
             child_mode=user.child_mode,
             theme=normalize_theme(user.aki_theme, user.aki_lang),
+            ui_lang=user.ui_lang,
             inline_message_id=query.inline_message_id,
             phase=GamePhase.PENDING,
         )
@@ -99,7 +148,7 @@ async def inline_start_callback(update: Update, context: ContextTypes.DEFAULT_TY
             return
         await query.answer()
         # Bind before upstream work. The old invitation button is removed.
-        await ctl.renderer.edit(context.bot, session, Screen("Starting your game..."))
+        await ctl.renderer.edit(context.bot, session, Screen(t(user.ui_lang, "STARTING_GAME")))
         await ctl.start(context.bot, session)
     except BaseException:
         await sessions(context).remove(session.session_id)

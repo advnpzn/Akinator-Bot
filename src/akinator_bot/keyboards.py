@@ -4,29 +4,35 @@ from __future__ import annotations
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 
+from akinator_bot import i18n
+from akinator_bot.i18n import t
 from akinator_bot.strings import AKI_LANG_CODE
 
 
-def start_keyboard(bot_username: str) -> InlineKeyboardMarkup:
+def start_keyboard(bot_username: str, lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Play", callback_data="menu:play"),
-                InlineKeyboardButton("Leaderboard", callback_data="menu:lead"),
+                InlineKeyboardButton(t(lang, "BTN_PLAY"), callback_data="menu:play"),
+                InlineKeyboardButton(t(lang, "BTN_LEADERBOARD"), callback_data="menu:lead"),
             ],
             [
-                InlineKeyboardButton("Me", callback_data="menu:me"),
+                InlineKeyboardButton(t(lang, "BTN_ME"), callback_data="menu:me"),
+                InlineKeyboardButton(t(lang, "BTN_HISTORY"), callback_data="menu:history"),
+            ],
+            [
                 InlineKeyboardButton(
-                    "Play in another chat",
+                    t(lang, "BTN_PLAY_OTHER_CHAT"),
                     switch_inline_query="play",
                 ),
             ],
             [
-                InlineKeyboardButton("Language", callback_data="menu:lang"),
-                InlineKeyboardButton("Theme", callback_data="menu:theme"),
+                InlineKeyboardButton(t(lang, "BTN_LANGUAGE"), callback_data="menu:lang"),
+                InlineKeyboardButton(t(lang, "BTN_THEME"), callback_data="menu:theme"),
             ],
             [
-                InlineKeyboardButton("Child mode", callback_data="menu:child"),
+                InlineKeyboardButton(t(lang, "BTN_CHILD_MODE"), callback_data="menu:child"),
+                InlineKeyboardButton(t(lang, "BTN_UI_LANG"), callback_data="menu:uilang"),
             ],
         ]
     )
@@ -41,7 +47,6 @@ def theme_keyboard(available: list[str], current: str) -> InlineKeyboardMarkup:
         if code == current:
             label = f"* {label}"
         row.append(InlineKeyboardButton(label, callback_data=f"theme:{code}"))
-    # single row is fine (at most 3 themes)
     return InlineKeyboardMarkup([row] if row else [[]])
 
 
@@ -62,16 +67,31 @@ def language_keyboard(current: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(rows)
 
 
-def childmode_keyboard(enabled: bool) -> InlineKeyboardMarkup:
+def ui_language_keyboard(current: str) -> InlineKeyboardMarkup:
+    row: list[InlineKeyboardButton] = []
+    for code, label in i18n.UI_LANGUAGES.items():
+        if code == current:
+            label = f"* {label}"
+        row.append(InlineKeyboardButton(label, callback_data=f"uilang:{code}"))
+    if len(row) > 2:
+        rows = [row[i : i + 2] for i in range(0, len(row), 2)]
+    else:
+        rows = [row]
+    return InlineKeyboardMarkup(rows)
+
+
+def childmode_keyboard(enabled: bool, lang: str = "en") -> InlineKeyboardMarkup:
+    enable = "Enable" if lang == "en" else t(lang, "BTN_YES")
+    disable = "Disable" if lang == "en" else t(lang, "BTN_NO")
     return InlineKeyboardMarkup(
         [
             [
                 InlineKeyboardButton(
-                    "[on] Enable" if enabled else "Enable",
+                    f"[on] {enable}" if enabled else enable,
                     callback_data="child:1",
                 ),
                 InlineKeyboardButton(
-                    "[on] Disable" if not enabled else "Disable",
+                    f"[on] {disable}" if not enabled else disable,
                     callback_data="child:0",
                 ),
             ]
@@ -79,82 +99,163 @@ def childmode_keyboard(enabled: bool) -> InlineKeyboardMarkup:
     )
 
 
-def play_keyboard(session_id: str, revision: int = 0) -> InlineKeyboardMarkup:
+def play_keyboard(session_id: str, revision: int = 0, lang: str = "en") -> InlineKeyboardMarkup:
     s = session_id
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Yes", callback_data=f"a:{s}:{revision}:0"),
-                InlineKeyboardButton("No", callback_data=f"a:{s}:{revision}:1"),
-                InlineKeyboardButton("Probably", callback_data=f"a:{s}:{revision}:3"),
+                InlineKeyboardButton(t(lang, "BTN_YES"), callback_data=f"a:{s}:{revision}:0"),
+                InlineKeyboardButton(t(lang, "BTN_NO"), callback_data=f"a:{s}:{revision}:1"),
+                InlineKeyboardButton(t(lang, "BTN_PROBABLY"), callback_data=f"a:{s}:{revision}:3"),
             ],
             [
-                InlineKeyboardButton("I don't know", callback_data=f"a:{s}:{revision}:2"),
-                InlineKeyboardButton("Probably not", callback_data=f"a:{s}:{revision}:4"),
+                InlineKeyboardButton(t(lang, "BTN_DONT_KNOW"), callback_data=f"a:{s}:{revision}:2"),
+                InlineKeyboardButton(
+                    t(lang, "BTN_PROBABLY_NOT"), callback_data=f"a:{s}:{revision}:4"
+                ),
             ],
             [
-                InlineKeyboardButton("Back", callback_data=f"a:{s}:{revision}:b"),
-                InlineKeyboardButton("Cancel", callback_data=f"x:{s}"),
+                InlineKeyboardButton(t(lang, "BTN_BACK"), callback_data=f"a:{s}:{revision}:b"),
+                InlineKeyboardButton(t(lang, "BTN_CANCEL"), callback_data=f"x:{s}"),
             ],
         ]
     )
 
 
-def win_keyboard(session_id: str, revision: int = 0) -> InlineKeyboardMarkup:
+def win_keyboard(session_id: str, revision: int = 0, lang: str = "en") -> InlineKeyboardMarkup:
     s = session_id
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Yes", callback_data=f"w:{s}:{revision}:y"),
-                InlineKeyboardButton("No", callback_data=f"w:{s}:{revision}:n"),
+                InlineKeyboardButton(t(lang, "BTN_YES"), callback_data=f"w:{s}:{revision}:y"),
+                InlineKeyboardButton(t(lang, "BTN_NO"), callback_data=f"w:{s}:{revision}:n"),
             ]
         ]
     )
 
 
-def leaderboard_keyboard(active: str | None = None) -> InlineKeyboardMarkup:
+LEAD_CATEGORIES = (
+    "correct_guess",
+    "win_rate",
+    "total_guess",
+    "total_questions",
+    "wrong_guess",
+    "current_streak",
+)
+
+
+def leaderboard_keyboard(
+    active: str | None = None,
+    *,
+    period: str = "all",
+    scope: str = "g",
+    is_group: bool = False,
+    lang: str = "en",
+) -> InlineKeyboardMarkup:
+    category = active if active in LEAD_CATEGORIES else "correct_guess"
+
     def label(key: str, text: str) -> str:
         return f"[{text}]" if active == key else text
 
-    return InlineKeyboardMarkup(
+    rows: list[list[InlineKeyboardButton]] = []
+    rows.append(
         [
-            [
-                InlineKeyboardButton(
-                    label("correct_guess", "Correct"),
-                    callback_data="lead:correct_guess:0",
-                ),
-                InlineKeyboardButton(
-                    label("win_rate", "Win rate"),
-                    callback_data="lead:win_rate:0",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    label("total_guess", "Games"),
-                    callback_data="lead:total_guess:0",
-                ),
-                InlineKeyboardButton(
-                    label("total_questions", "Questions"),
-                    callback_data="lead:total_questions:0",
-                ),
-            ],
-            [
-                InlineKeyboardButton(
-                    label("wrong_guess", "Wrong"),
-                    callback_data="lead:wrong_guess:0",
-                ),
-            ],
+            InlineKeyboardButton(
+                ("[" + t(lang, "BTN_TODAY") + "]") if period == "day" else t(lang, "BTN_TODAY"),
+                callback_data=f"lead:day:{scope}:{category}:0",
+            ),
+            InlineKeyboardButton(
+                ("[" + t(lang, "BTN_WEEK") + "]") if period == "week" else t(lang, "BTN_WEEK"),
+                callback_data=f"lead:week:{scope}:{category}:0",
+            ),
+            InlineKeyboardButton(
+                ("[" + t(lang, "BTN_ALL") + "]") if period == "all" else t(lang, "BTN_ALL"),
+                callback_data=f"lead:all:{scope}:{category}:0",
+            ),
         ]
     )
+    if is_group:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    ("[" + t(lang, "BTN_CHAT") + "]") if scope == "c" else t(lang, "BTN_CHAT"),
+                    callback_data=f"lead:{period}:c:{category}:0",
+                ),
+                InlineKeyboardButton(
+                    ("[" + t(lang, "BTN_GLOBAL") + "]") if scope == "g" else t(lang, "BTN_GLOBAL"),
+                    callback_data=f"lead:{period}:g:{category}:0",
+                ),
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                label("correct_guess", t(lang, "LEAD_TITLE_correct_guess")),
+                callback_data=f"lead:{period}:{scope}:correct_guess:0",
+            ),
+            InlineKeyboardButton(
+                label("win_rate", t(lang, "LEAD_TITLE_win_rate")),
+                callback_data=f"lead:{period}:{scope}:win_rate:0",
+            ),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                label("total_guess", t(lang, "LEAD_TITLE_total_guess")),
+                callback_data=f"lead:{period}:{scope}:total_guess:0",
+            ),
+            InlineKeyboardButton(
+                label("total_questions", t(lang, "LEAD_TITLE_total_questions")),
+                callback_data=f"lead:{period}:{scope}:total_questions:0",
+            ),
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                label("wrong_guess", t(lang, "LEAD_TITLE_wrong_guess")),
+                callback_data=f"lead:{period}:{scope}:wrong_guess:0",
+            ),
+            InlineKeyboardButton(
+                label("current_streak", t(lang, "LEAD_TITLE_current_streak")),
+                callback_data=f"lead:{period}:{scope}:current_streak:0",
+            ),
+        ]
+    )
+    return InlineKeyboardMarkup(rows)
 
 
-def leaderboard_page_keyboard(category: str, page: int, has_more: bool) -> InlineKeyboardMarkup:
-    base = leaderboard_keyboard(active=category)
+def leaderboard_page_keyboard(
+    category: str,
+    page: int,
+    has_more: bool,
+    *,
+    period: str = "all",
+    scope: str = "g",
+    is_group: bool = False,
+    lang: str = "en",
+) -> InlineKeyboardMarkup:
+    base = leaderboard_keyboard(
+        active=category,
+        period=period,
+        scope=scope,
+        is_group=is_group,
+        lang=lang,
+    )
     nav: list[InlineKeyboardButton] = []
     if page > 0:
-        nav.append(InlineKeyboardButton("Prev", callback_data=f"lead:{category}:{page - 1}"))
+        nav.append(
+            InlineKeyboardButton(
+                "Prev", callback_data=f"lead:{period}:{scope}:{category}:{page - 1}"
+            )
+        )
     if has_more:
-        nav.append(InlineKeyboardButton("Next", callback_data=f"lead:{category}:{page + 1}"))
+        nav.append(
+            InlineKeyboardButton(
+                "Next", callback_data=f"lead:{period}:{scope}:{category}:{page + 1}"
+            )
+        )
     rows = list(base.inline_keyboard)
     if nav:
         rows.append(nav)
@@ -178,27 +279,54 @@ def inline_start_keyboard(session_id: str, owner_id: int) -> InlineKeyboardMarku
     )
 
 
-def play_again_keyboard() -> InlineKeyboardMarkup:
+def play_again_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Play again", callback_data="menu:play"),
-                InlineKeyboardButton(
-                    "Share",
-                    switch_inline_query="play",
-                ),
+                InlineKeyboardButton(t(lang, "BTN_PLAY_AGAIN"), callback_data="menu:play"),
+                InlineKeyboardButton(t(lang, "BTN_SHARE"), switch_inline_query="play"),
+                InlineKeyboardButton(t(lang, "BTN_HISTORY"), callback_data="menu:history"),
             ]
         ]
     )
 
 
-def error_keyboard() -> InlineKeyboardMarkup:
+def result_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Play again", callback_data="menu:play"),
-                InlineKeyboardButton("Share", switch_inline_query="play"),
+                InlineKeyboardButton(t(lang, "BTN_PLAY_AGAIN"), callback_data="menu:play"),
+                InlineKeyboardButton(t(lang, "BTN_SHARE_RESULT"), switch_inline_query="result"),
             ],
-            [InlineKeyboardButton("Report problem", callback_data="report:new")],
+            [
+                InlineKeyboardButton(t(lang, "BTN_HISTORY"), callback_data="menu:history"),
+                InlineKeyboardButton(t(lang, "BTN_SHARE"), switch_inline_query="play"),
+            ],
+        ]
+    )
+
+
+def error_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(t(lang, "BTN_PLAY_AGAIN"), callback_data="menu:play"),
+                InlineKeyboardButton(t(lang, "BTN_SHARE"), switch_inline_query="play"),
+                InlineKeyboardButton(t(lang, "BTN_HISTORY"), callback_data="menu:history"),
+            ],
+            [InlineKeyboardButton(t(lang, "BTN_REPORT_PROBLEM"), callback_data="report:new")],
+        ]
+    )
+
+
+def challenge_keyboard(creator_id: int, lang: str = "en") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    t(lang, "CHALLENGE_ACCEPT"),
+                    callback_data=f"chp:{creator_id}",
+                )
+            ]
         ]
     )

@@ -144,29 +144,58 @@ optional BuildKit secret. The bundle is used only during dependency installation
 it is not copied into the image. TLS and lockfile hash verification remain enabled.
 
 ```bash
-docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.1.1 .
+docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator-bot:3.2.0 .
 ```
+
+## Leaderboards, streaks, history, and sharing
+
+- `/leaderboard` has **Today**, **Week** (current calendar week, UTC), and
+  **All time** views. Daily/weekly tabs count only games started/finished in that
+  period. Group chats also get a **This chat / Global** scope toggle.
+- `/history` lists recent games with result, question count, and timestamp.
+- Daily play streaks are tracked per user (same UTC day keeps the streak,
+  yesterday extends it, a gap resets it) and shown in `/me` and leaderboards.
+- Finished games include **Share result**, which opens an inline card with your
+  stats, a **Challenge me** deep link, and a play button. Challenge links show a
+  banner comparing the target's last game; accepting plays a tagged challenge
+  and DMs both players the result afterward.
+- `/uilang` switches the bot interface between English, हिन्दी, and Español
+  independently of Akinator question language.
 
 ## Admin, reports, and broadcasts
 
-- Users can send `/report <message>` (or use the **Report problem** button on a
-  failed game) to send feedback to the admins. Reports are rate-limited per user
-  and listed under `/admin` → **Reports**, where admins can resolve them.
-- Admins can open `/admin` → **Broadcast** (or use `/broadcast [message]`) to
-  send a message to every known user. Plain text, line breaks, and Telegram HTML
-  tags such as `<b>`, `<i>`, `<code>`, and `<a href="...">` are supported. A
-  preview and confirmation step are shown before sending. Delivery runs in the
-  background, skips users who blocked the bot, retries Telegram flood waits, and
-  records sent/blocked/failed totals.
+- `/admin` opens a redesigned panel with a rich **Overview** (service uptime,
+  solver, last upstream success/error, users, activity today/week, top streak,
+  open reports, schedules, last broadcast, and backup status), users, events,
+  sessions, reports, broadcasts, schedules, and history.
+- Users can send `/report <message>` or use the **Report problem** button on a
+  failed game. Reports are rate-limited and listed under `/admin` → **Reports**.
+  Admins can resolve a report or **Reply** directly to the reporter; replies are
+  DM'd and the report is closed.
+- Users can be looked up by numeric ID in `/admin` → **Users** → **Find user**.
+  Admins can ban/unban a user there; banned users cannot start private or inline
+  games. Admin accounts cannot be banned.
+- **Broadcast** (`/admin` → Broadcast or `/broadcast [message]`) supports line
+  breaks and Telegram HTML tags (`<b>`, `<i>`, `<code>`, links). Previews include
+  target selection (**All**, **Active 7d**, or a specific question language) and
+  optional **Schedule** (`30m`, `2h`, `1d`, or `YYYY-MM-DD HH:MM` UTC). Scheduled
+  announcements are listed in `/admin` → **Scheduled** and can be cancelled.
+  Delivery runs in the background, handles blocked users and flood waits, and
+  records sent/blocked/failed totals in **History**.
 - `/admin` → **Maintenance notice** (or `/maintenance [message]`) broadcasts an
-  offline notice and records it so the bot automatically announces when it starts
-  again. A bot that is killed or loses connectivity cannot announce its own
-  outage; use an external monitor for unplanned downtime warnings.
+  offline notice and automatically announces when the bot starts again. A bot
+  that is killed or loses connectivity cannot announce its own outage; use an
+  external monitor for unplanned downtime warnings.
+- When `LEADERBOARD_BROADCAST_ENABLED=true`, the bot broadcasts daily and weekly
+  top leaderboards once per day at `LEADERBOARD_BROADCAST_HOUR` UTC.
+- When `BACKUP_ENABLED=true`, the bot takes online SQLite backups every
+  `BACKUP_INTERVAL_HOURS` into `BACKUP_DIR` (default `data/backups`) and prunes
+  backups older than `BACKUP_RETENTION_DAYS`.
 
 ## Commands
 
-`/play`, `/cancel`, `/me`, `/leaderboard`, `/language`, `/theme`, `/childmode`,
-`/report`, `/help`, `/stats`, and `/admin` (private-chat admins). Admin-only
-commands include `/broadcast` and `/maintenance`.
+`/play`, `/cancel`, `/me`, `/history`, `/leaderboard`, `/language`, `/theme`,
+`/childmode`, `/uilang`, `/report`, `/help`, `/stats`, and `/admin` (private-chat
+admins). Admin-only commands include `/broadcast` and `/maintenance`.
 
 See [architecture and recovery](docs/architecture.md) for invariants and scaling boundaries.

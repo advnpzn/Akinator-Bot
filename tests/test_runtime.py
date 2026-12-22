@@ -191,8 +191,14 @@ async def test_maintenance_drops_unused_framework_state_and_writes_health(settin
         bot_data={
             "settings": settings,
             "controller": SimpleNamespace(cleanup=AsyncMock()),
-            "db": SimpleNamespace(prune=AsyncMock(), ping=AsyncMock()),
+            "db": SimpleNamespace(
+                prune=AsyncMock(),
+                ping=AsyncMock(),
+                due_scheduled_broadcasts=AsyncMock(return_value=[]),
+                get_state=AsyncMock(return_value=None),
+            ),
         },
+        bot=SimpleNamespace(send_message=AsyncMock()),
     )
     task = asyncio.create_task(maintenance(app))
     await asyncio.sleep(0)

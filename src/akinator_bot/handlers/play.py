@@ -6,6 +6,7 @@ from telegram import Update
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot.handlers.common import db, ensure_user, sessions
+from akinator_bot.i18n import t
 from akinator_bot.sessions import CapacityError, GamePhase
 from akinator_bot.themes import normalize_theme
 
@@ -14,10 +15,20 @@ def controller(context):
     return context.application.bot_data["controller"]
 
 
-async def start_game_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def start_game_message(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    *,
+    challenge_from: int | None = None,
+) -> None:
     if not update.effective_chat or not update.effective_user:
         return
     user = await ensure_user(update, context)
+    if user.is_banned:
+        await context.bot.send_message(
+            chat_id=update.effective_chat.id, text=t(user.ui_lang, "BANNED")
+        )
+        return
     ctl = controller(context)
     # Retire expired entries before deciding admission; never evict live games.
     await ctl.cleanup()
@@ -27,14 +38,20 @@ async def start_game_message(update: Update, context: ContextTypes.DEFAULT_TYPE)
             language=user.aki_lang,
             child_mode=user.child_mode,
             theme=normalize_theme(user.aki_theme, user.aki_lang),
+            ui_lang=user.ui_lang,
+            challenge_from=challenge_from,
             chat_id=update.effective_chat.id,
             phase=GamePhase.STARTING,
         )
-    except CapacityError as exc:
-        await context.bot.send_message(chat_id=update.effective_chat.id, text=str(exc))
+    except CapacityError:
+        await context.bot.send_message(
+            chat_id=update.effective_chat.id, text=t(user.ui_lang, "ERR_UPSTREAM_BUSY")
+        )
         return
     try:
-        message = await ctl.renderer.send_loading(context.bot, update.effective_chat.id)
+        message = await ctl.renderer.send_loading(
+            context.bot, update.effective_chat.id, user.ui_lang
+        )
         session.message_id = message.message_id
         await ctl.start(context.bot, session)
     except BaseException:
@@ -53,12 +70,31 @@ async def cmd_play(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await start_game_message(update, context)
 
 
+async def challenge_play_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    query = update.callback_query
+    if not query or not query.data or not update.effective_user:
+        return
+    parts = query.data.split(":")
+    if len(parts) != 2:
+        await query.answer("Invalid button.", show_alert=True)
+        return
+    try:
+        creator_id = int(parts[1])
+    except ValueError:
+        await query.answer("Invalid button.", show_alert=True)
+        return
+    await query.answer()
+    await start_game_message(update, context, challenge_from=creator_id)
+
+
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
+    row = await db(context).get_user(update.effective_user.id)
+    lang = row.ui_lang if row else "en"
     session = sessions(context).get_user_session(update.effective_user.id)
     if session is None:
-        await update.message.reply_text("No active game.")
+        await update.message.reply_text(t(lang, "GAME_EXPIRED"))
         return
     await controller(context).cancel(context.bot, session)
     await update.message.reply_text("Game cancelled.")
@@ -127,3 +163,4 @@ def register(app: Application) -> None:
     app.add_handler(CommandHandler("cancel", cmd_cancel))
     app.add_handler(CallbackQueryHandler(action_callback, pattern=r"^[aw]:"))
     app.add_handler(CallbackQueryHandler(cancel_callback, pattern=r"^x:"))
+    app.add_handler(CallbackQueryHandler(challenge_play_callback, pattern=r"^chp:"))

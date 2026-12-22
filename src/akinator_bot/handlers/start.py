@@ -6,42 +6,90 @@ import html
 import logging
 
 from telegram import Update
-from telegram.constants import ParseMode
+from telegram.constants import ChatType, ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot import strings
-from akinator_bot.handlers.common import display_name, ensure_user
-from akinator_bot.keyboards import start_keyboard
+from akinator_bot.handlers.common import db, display_name, ensure_user
+from akinator_bot.i18n import t
+from akinator_bot.keyboards import challenge_keyboard, start_keyboard
 
 logger = logging.getLogger(__name__)
+
+
+def _is_group(update: Update) -> bool:
+    chat = update.effective_chat
+    return bool(chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP))
+
+
+async def _send_challenge(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, creator_id: int, lang: str
+) -> None:
+    creator = await db(context).get_user(creator_id)
+    if creator is None:
+        await update.message.reply_text(t(lang, "CHALLENGE_UNKNOWN"))
+        return
+    last_game = await db(context).get_last_finished_game(creator_id)
+    if last_game and last_game.get("status") == "correct":
+        record = f"✅ {int(last_game.get('questions') or 0)} questions"
+    elif last_game and last_game.get("status") == "wrong":
+        record = f"❌ {int(last_game.get('questions') or 0)} questions"
+    else:
+        record = t(lang, "CHALLENGE_NO_RECORD")
+    text = t(
+        lang,
+        "CHALLENGE_TITLE",
+        name=html.escape(creator.display_name),
+        record=html.escape(record),
+    )
+    await update.message.reply_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        reply_markup=challenge_keyboard(creator_id, lang),
+    )
 
 
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
-    await ensure_user(update, context)
+    user = await ensure_user(update, context)
+    lang = user.ui_lang
+    if user.is_banned:
+        await update.message.reply_text(t(lang, "BANNED"))
+        return
     bot_user = context.bot.username or "bot"
+    arg = context.args[0].lower() if context.args else ""
+    if arg.startswith("challenge_"):
+        try:
+            creator_id = int(arg.split("_", 1)[1])
+        except ValueError:
+            creator_id = 0
+        if creator_id > 0:
+            await _send_challenge(update, context, creator_id, lang)
+            return
     await update.message.reply_text(
-        strings.START_MSG.format(
+        t(
+            lang,
+            "START_MSG",
             name=html.escape(display_name(update.effective_user)),
             bot=bot_user,
         ),
         parse_mode=ParseMode.HTML,
-        reply_markup=start_keyboard(bot_user),
+        reply_markup=start_keyboard(bot_user, lang),
     )
     # deep-link: /start play
-    if context.args and context.args[0].lower() in {"play", "game"}:
+    if arg in {"play", "game"}:
         from akinator_bot.handlers.play import start_game_message
 
         await start_game_message(update, context)
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    if not update.message:
+    if not update.message or not update.effective_user:
         return
+    user = await ensure_user(update, context)
     bot_user = context.bot.username or "bot"
     await update.message.reply_text(
-        strings.HELP_MSG.format(bot=bot_user),
+        t(user.ui_lang, "HELP_MSG", bot=bot_user),
         parse_mode=ParseMode.HTML,
     )
 
@@ -52,6 +100,10 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
     action = query.data.split(":", 1)[-1]
     await query.answer()
+    if not update.effective_user:
+        return
+    user_row = await ensure_user(update, context)
+    lang = user_row.ui_lang
 
     if action == "play":
         from akinator_bot.handlers.play import start_game_from_callback
@@ -62,12 +114,22 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         from akinator_bot.handlers.leaderboard import show_leaderboard_intro
 
         if query.message:
-            await show_leaderboard_intro(query.message, edit=True)
+            await show_leaderboard_intro(
+                query.message,
+                edit=True,
+                lang=lang,
+                is_group=_is_group(update),
+            )
         return
     if action == "me":
         from akinator_bot.handlers.settings import send_me
 
         await send_me(update, context, edit=True)
+        return
+    if action == "history":
+        from akinator_bot.handlers.history import send_history
+
+        await send_history(update, context, edit=True)
         return
     if action == "lang":
         from akinator_bot.handlers.settings import show_language
@@ -83,6 +145,11 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         from akinator_bot.handlers.settings import show_childmode
 
         await show_childmode(update, context, edit=True)
+        return
+    if action == "uilang":
+        from akinator_bot.handlers.settings import show_ui_lang
+
+        await show_ui_lang(update, context, edit=True)
         return
 
 

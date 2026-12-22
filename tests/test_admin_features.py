@@ -288,6 +288,72 @@ async def test_report_and_admin_broadcast_flow_through_handlers(settings, monkey
             await database.conn.execute("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 1")
         ).fetchone()
         assert (row["kind"], row["status"]) == ("maintenance", "completed")
+
+        await app.process_update(callback_update(9, 1, message_counter, "adm:ov"))
+        assert any(
+            endpoint == "editMessageText"
+            and "Bot status" in str(params.get("text", ""))
+            and "Community" in str(params.get("text", ""))
+            for endpoint, params in calls
+        )
+
+        reports = await database.list_reports(status="open")
+        report_id = reports[0]["id"]
+        await app.process_update(callback_update(10, 1, message_counter, f"adm:rpl:{report_id}"))
+        await app.process_update(message_update(11, 1, "Fixed in v3.2.0"))
+        resolved = await database.list_reports(status="resolved")
+        assert resolved and resolved[0]["admin_reply"] == "Fixed in v3.2.0"
+        assert any(
+            endpoint == "sendMessage"
+            and int(params.get("chat_id", 0)) == 2
+            and "Admin replied" in str(params.get("text", ""))
+            for endpoint, params in calls
+        )
+
+        await app.process_update(callback_update(12, 1, message_counter, "adm:find"))
+        await app.process_update(message_update(13, 1, "2"))
+        details = [
+            params
+            for endpoint, params in calls
+            if endpoint == "sendMessage" and "User details" in str(params.get("text", ""))
+        ]
+        assert details
+        detail_markup = details[-1]["reply_markup"]
+        if isinstance(detail_markup, str):
+            detail_markup = json.loads(detail_markup)
+        ban_data = detail_markup["inline_keyboard"][0][0]["callback_data"]
+        assert ban_data == "adm:ban:2"
+        await app.process_update(callback_update(14, 1, message_counter, ban_data))
+        assert (await database.get_user(2)).is_banned
+        await app.process_update(callback_update(15, 1, message_counter, "adm:unban:2"))
+        assert not (await database.get_user(2)).is_banned
+
+        await app.process_update(message_update(16, 1, "/broadcast target test"))
+        target_previews = [
+            params
+            for endpoint, params in calls
+            if endpoint == "sendMessage" and "Preview" in str(params.get("text", ""))
+        ]
+        markup = target_previews[-1]["reply_markup"]
+        if isinstance(markup, str):
+            markup = json.loads(markup)
+        active_data = markup["inline_keyboard"][1][1]["callback_data"]
+        await app.process_update(callback_update(17, 1, message_counter, active_data))
+        edited = [
+            params
+            for endpoint, params in calls
+            if endpoint == "editMessageText"
+            and "Active in last 7 days" in str(params.get("text", ""))
+        ]
+        assert edited
+        edited_markup = edited[-1]["reply_markup"]
+        if isinstance(edited_markup, str):
+            edited_markup = json.loads(edited_markup)
+        schedule_data = edited_markup["inline_keyboard"][2][0]["callback_data"]
+        assert schedule_data.startswith("adm:bsc:")
+        await app.process_update(callback_update(18, 1, message_counter, schedule_data))
+        await app.process_update(message_update(19, 1, "1h"))
+        assert await database.count_pending_scheduled() == 1
     finally:
         await app.stop()
         await _post_shutdown(app)

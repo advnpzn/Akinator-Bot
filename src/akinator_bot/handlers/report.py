@@ -14,11 +14,20 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 from akinator_bot import strings
 from akinator_bot.handlers.common import db, display_name, settings
 from akinator_bot.handlers.pending import clear_pending, set_pending
+from akinator_bot.i18n import t
 
 logger = logging.getLogger(__name__)
 
 REPORT_COOLDOWN_SECONDS = 60
 REPORT_MAX_LENGTH = 1000
+
+
+async def _ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
+    user = update.effective_user
+    if not user:
+        return "en"
+    row = await db(context).get_user(user.id)
+    return row.ui_lang if row else "en"
 
 
 async def _prompt_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -27,16 +36,18 @@ async def _prompt_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     user = update.effective_user
     if not user:
         return
+    lang = await _ui_lang(update, context)
+    prompt = t(lang, "REPORT_PROMPT")
     if chat and chat.type == "private" and message:
         target_chat_id = chat.id
-        await message.reply_text(strings.REPORT_PROMPT)
+        await message.reply_text(prompt)
     else:
         target_chat_id = user.id
         try:
-            await context.bot.send_message(chat_id=target_chat_id, text=strings.REPORT_PROMPT)
+            await context.bot.send_message(chat_id=target_chat_id, text=prompt)
         except Exception:
             if message:
-                await message.reply_text(strings.REPORT_PRIVATE_ONLY)
+                await message.reply_text(t(lang, "REPORT_PRIVATE_ONLY"))
             return
     set_pending(context, user.id, kind="report", chat_id=target_chat_id)
 
@@ -48,7 +59,7 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if args:
         if args[0].lower() == "cancel":
             clear_pending(context, update.effective_user.id)
-            await update.message.reply_text(strings.REPORT_CANCELLED)
+            await update.message.reply_text(t(await _ui_lang(update, context), "REPORT_CANCELLED"))
             return
         await submit_report_text(update, context, " ".join(args))
         return
@@ -63,11 +74,12 @@ async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.answer()
     if query.data != "report:new":
         return
+    lang = await _ui_lang(update, context)
     try:
-        await context.bot.send_message(chat_id=user.id, text=strings.REPORT_PROMPT)
+        await context.bot.send_message(chat_id=user.id, text=t(lang, "REPORT_PROMPT"))
     except Exception:
         if query.message:
-            await query.message.reply_text(strings.REPORT_PRIVATE_ONLY)
+            await query.message.reply_text(t(lang, "REPORT_PRIVATE_ONLY"))
         return
     set_pending(context, user.id, kind="report", chat_id=user.id)
 
@@ -79,12 +91,14 @@ async def submit_report_text(
     message = update.message
     if not user or not message:
         return
+    row = await db(context).get_user(user.id)
+    lang = row.ui_lang if row else "en"
     text = raw_text.strip()
     if not text:
-        await message.reply_text(strings.REPORT_EMPTY)
+        await message.reply_text(t(lang, "REPORT_EMPTY"))
         return
     if len(text) > REPORT_MAX_LENGTH:
-        await message.reply_text(strings.REPORT_TOO_LONG.format(limit=REPORT_MAX_LENGTH))
+        await message.reply_text(t(lang, "REPORT_TOO_LONG", limit=REPORT_MAX_LENGTH))
         return
 
     last_reports: dict[int, float] = context.application.bot_data.setdefault("report_last", {})
@@ -95,7 +109,7 @@ async def submit_report_text(
     previous = last_reports.get(user.id)
     if previous is not None and now - previous < REPORT_COOLDOWN_SECONDS:
         wait = max(1, int(REPORT_COOLDOWN_SECONDS - (now - previous)))
-        await message.reply_text(strings.REPORT_COOLDOWN.format(seconds=wait))
+        await message.reply_text(t(lang, "REPORT_COOLDOWN", seconds=wait))
         return
 
     controller = context.application.bot_data.get("controller")
@@ -114,7 +128,7 @@ async def submit_report_text(
         context=context_json,
     )
     last_reports[user.id] = now
-    await message.reply_text(strings.REPORT_SENT.format(report_id=report_id))
+    await message.reply_text(t(lang, "REPORT_SENT", report_id=report_id))
 
     admin_text = strings.REPORT_ADMIN_NOTICE.format(
         report_id=report_id,

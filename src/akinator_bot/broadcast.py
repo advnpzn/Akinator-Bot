@@ -68,12 +68,13 @@ async def deliver_broadcast(
     message: str,
     kind: str = "broadcast",
     parse_mode: str | None = None,
+    target: str = "all",
 ) -> BroadcastResult:
     if parse_mode is None:
         parse_mode = detect_parse_mode(message)
-    user_ids = await database.list_user_ids()
+    user_ids = await database.list_user_ids(target)
     total = len(user_ids)
-    broadcast_id = await database.create_broadcast(admin_id, kind, message, total)
+    broadcast_id = await database.create_broadcast(admin_id, kind, message, total, target=target)
     sent = blocked = failed = 0
     status = "completed"
     try:
@@ -133,6 +134,7 @@ def schedule_broadcast(
     message: str,
     kind: str = "broadcast",
     parse_mode: str | None = None,
+    target: str = "all",
 ) -> asyncio.Task[BroadcastResult]:
     database: Database = app.bot_data["db"]
     tasks: set[asyncio.Task[Any]] = app.bot_data.setdefault("background_tasks", set())
@@ -145,12 +147,13 @@ def schedule_broadcast(
             message=message,
             kind=kind,
             parse_mode=parse_mode,
+            target=target,
         )
         if admin_id > 0:
             summary = (
                 f"Broadcast #{result.broadcast_id} ({kind}) completed.\n"
                 f"Sent: {result.sent}\nBlocked: {result.blocked}\n"
-                f"Failed: {result.failed}\nTotal: {result.total}"
+                f"Failed: {result.failed}\nTotal: {result.total}\nTarget: {target}"
             )
             try:
                 await bot.send_message(chat_id=admin_id, text=summary)

@@ -1,11 +1,13 @@
-"""Admin panel - overview, users, events, reports, broadcasts."""
+"""Admin panel - rich status, users, reports, broadcasts, schedules."""
 
 from __future__ import annotations
 
 import html
 import logging
+import re
 import secrets
 import time
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
@@ -13,7 +15,7 @@ from telegram.constants import ParseMode
 from telegram.error import BadRequest
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot import strings
+from akinator_bot import __version__, strings
 from akinator_bot.broadcast import detect_parse_mode, schedule_broadcast
 from akinator_bot.handlers.common import db, sessions, settings
 from akinator_bot.handlers.pending import set_pending
@@ -22,8 +24,12 @@ logger = logging.getLogger(__name__)
 
 PAGE = 10
 REPORT_PAGE = 4
+BROADCAST_HISTORY_PAGE = 5
+SCHEDULE_PAGE = 5
 BROADCAST_MAX_LENGTH = 3500
 PENDING_BROADCAST_TTL_SECONDS = 600
+_SCHEDULE_RELATIVE = re.compile(r"^(\d+)\s*([mhd])$", re.IGNORECASE)
+_SCHEDULE_ABSOLUTE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})$")
 
 
 def _is_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -34,32 +40,37 @@ def _is_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     return bool(chat and chat.type == "private" and user.id in settings(context).admin_ids)
 
 
-def _kb_main(open_reports: int = 0) -> InlineKeyboardMarkup:
-    reports_label = f"Reports ({open_reports})" if open_reports else "Reports"
+def _kb_main(open_reports: int = 0, pending_schedule: int = 0) -> InlineKeyboardMarkup:
+    reports_label = f"📬 Reports ({open_reports})" if open_reports else "📬 Reports"
+    schedule_label = f"🕒 Scheduled ({pending_schedule})" if pending_schedule else "🕒 Scheduled"
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Overview", callback_data="adm:ov"),
-                InlineKeyboardButton("Users", callback_data="adm:users:0"),
+                InlineKeyboardButton("📊 Overview", callback_data="adm:ov"),
+                InlineKeyboardButton("🧾 Events", callback_data="adm:ev:0"),
             ],
             [
-                InlineKeyboardButton("Events", callback_data="adm:ev:0"),
-                InlineKeyboardButton("Sessions", callback_data="adm:sess"),
-            ],
-            [
+                InlineKeyboardButton("👥 Users", callback_data="adm:users:0"),
                 InlineKeyboardButton(reports_label, callback_data="adm:reports:0"),
-                InlineKeyboardButton("Broadcast", callback_data="adm:bcast"),
             ],
             [
-                InlineKeyboardButton("Maintenance notice", callback_data="adm:maint"),
+                InlineKeyboardButton("📣 Broadcast", callback_data="adm:bcast"),
+                InlineKeyboardButton(schedule_label, callback_data="adm:sched:0"),
             ],
-            [InlineKeyboardButton("Close", callback_data="adm:close")],
+            [
+                InlineKeyboardButton("📜 History", callback_data="adm:bhist:0"),
+                InlineKeyboardButton("🛠 Maintenance", callback_data="adm:maint"),
+            ],
+            [
+                InlineKeyboardButton("🎮 Sessions", callback_data="adm:sess"),
+                InlineKeyboardButton("❌ Close", callback_data="adm:close"),
+            ],
         ]
     )
 
 
 def _kb_back() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup([[InlineKeyboardButton("< Admin", callback_data="adm:menu")]])
+    return InlineKeyboardMarkup([[InlineKeyboardButton("‹ Admin", callback_data="adm:menu")]])
 
 
 def _truncate(value: str, limit: int) -> str:
@@ -82,6 +93,7 @@ async def _prompt_admin_input(
     user_id: int,
     kind: str,
     prompt: str,
+    data: dict[str, Any] | None = None,
 ) -> None:
     set_pending(
         context,
@@ -89,8 +101,89 @@ async def _prompt_admin_input(
         kind=kind,
         chat_id=user_id,
         ttl=PENDING_BROADCAST_TTL_SECONDS,
+        data=data,
     )
     await context.bot.send_message(chat_id=user_id, text=prompt)
+
+
+def _target_label(target: str) -> str:
+    if target == "all":
+        return "All users"
+    if target.startswith("active:"):
+        return f"Active in last {target.split(':', 1)[1]} days"
+    if target.startswith("lang:"):
+        code = target.split(":", 1)[1]
+        return f"Language: {strings.AKI_LANG_CODE.get(code, code)}"
+    return target
+
+
+def _preview_text(item: dict[str, Any]) -> str:
+    template = (
+        strings.MAINTENANCE_PREVIEW if item["kind"] == "maintenance" else strings.BROADCAST_PREVIEW
+    )
+    return template.format(
+        total=item["total"],
+        target=_target_label(item.get("target", "all")),
+        message=item["message"],
+    )
+
+
+def _kb_broadcast(token: str, item: dict[str, Any]) -> InlineKeyboardMarkup:
+    target = item.get("target", "all")
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"Send to {item['total']} users", callback_data=f"adm:bcs:{token}"
+                ),
+                InlineKeyboardButton("Cancel", callback_data=f"adm:bcc:{token}"),
+            ],
+            [
+                InlineKeyboardButton(
+                    ("• " if target == "all" else "") + "All",
+                    callback_data=f"adm:bt:{token}:all",
+                ),
+                InlineKeyboardButton(
+                    ("• " if target.startswith("active:") else "") + "Active 7d",
+                    callback_data=f"adm:bt:{token}:act",
+                ),
+                InlineKeyboardButton(
+                    ("• " if target.startswith("lang:") else "") + "Language",
+                    callback_data=f"adm:bt:{token}:lang",
+                ),
+            ],
+            [
+                InlineKeyboardButton("🕒 Schedule", callback_data=f"adm:bsc:{token}"),
+            ],
+        ]
+    )
+
+
+def _kb_target_langs(token: str, current: str) -> InlineKeyboardMarkup:
+    codes = list(strings.AKI_LANG_CODE.keys())
+    rows: list[list[InlineKeyboardButton]] = []
+    row: list[InlineKeyboardButton] = []
+    for code in codes:
+        label = strings.AKI_LANG_CODE[code]
+        if code == current:
+            label = f"• {label}"
+        row.append(InlineKeyboardButton(label, callback_data=f"adm:bt:{token}:l:{code}"))
+        if len(row) == 4:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    rows.append([InlineKeyboardButton("‹ Back", callback_data=f"adm:bt:{token}:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def _edit_preview(query, item: dict[str, Any], token: str) -> None:
+    if query.message:
+        await query.edit_message_text(
+            _preview_text(item),
+            parse_mode=item.get("parse_mode"),
+            reply_markup=_kb_broadcast(token, item),
+        )
 
 
 async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -99,12 +192,13 @@ async def cmd_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_admin(update, context):
         await update.message.reply_text("Unknown command. Try /help")
         return
-
-    open_reports = await db(context).count_open_reports()
+    database = db(context)
+    open_reports = await database.count_open_reports()
+    pending = await database.count_pending_scheduled()
     await update.message.reply_text(
-        "<b>Admin panel</b>",
+        "🛠 <b>Admin panel</b>\n<i>Monitoring, moderation, and announcements</i>",
         parse_mode=ParseMode.HTML,
-        reply_markup=_kb_main(open_reports),
+        reply_markup=_kb_main(open_reports, pending),
     )
 
 
@@ -116,19 +210,24 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await query.answer("Nope.", show_alert=True)
         return
     await query.answer()
-
     data = query.data
+    user = update.effective_user
+    if user is None:
+        return
     if data == "adm:close":
         if query.message:
             await query.message.delete()
         return
     if data == "adm:menu":
         if query.message:
-            open_reports = await db(context).count_open_reports()
+            database = db(context)
             await query.edit_message_text(
-                "<b>Admin panel</b>",
+                "🛠 <b>Admin panel</b>\n<i>Monitoring, moderation, and announcements</i>",
                 parse_mode=ParseMode.HTML,
-                reply_markup=_kb_main(open_reports),
+                reply_markup=_kb_main(
+                    await database.count_open_reports(),
+                    await database.count_pending_scheduled(),
+                ),
             )
         return
     if data == "adm:ov":
@@ -136,9 +235,13 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
     if data == "adm:sess":
         n = sessions(context).active_count
+        cfg = settings(context)
         if query.message:
             await query.edit_message_text(
-                f"<b>Active game sessions:</b> <code>{n}</code>",
+                "🎮 <b>Live sessions</b>\n\n"
+                f"Active games: <code>{n}</code>\n"
+                f"Max games: <code>{cfg.max_concurrent_games}</code>\n"
+                f"Max upstream calls: <code>{cfg.max_concurrent_aki_calls}</code>",
                 parse_mode=ParseMode.HTML,
                 reply_markup=_kb_back(),
             )
@@ -149,6 +252,21 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         except ValueError:
             return
         await _users(query, context, page)
+        return
+    if data == "adm:find":
+        await _prompt_admin_input(
+            context,
+            user.id,
+            "find_user",
+            "Send the Telegram user ID to manage.",
+        )
+        return
+    if data.startswith("adm:ban:") or data.startswith("adm:unban:"):
+        try:
+            target_id = int(data.rsplit(":", 1)[-1])
+        except ValueError:
+            return
+        await _set_banned_callback(query, context, target_id, data.startswith("adm:ban:"))
         return
     if data.startswith("adm:ev:"):
         try:
@@ -172,24 +290,115 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await db(context).resolve_report(report_id)
         await _reports(query, context, 0)
         return
-    if data == "adm:bcast":
+    if data.startswith("adm:rpl:"):
+        try:
+            report_id = int(data.rsplit(":", 1)[-1])
+        except ValueError:
+            return
         await _prompt_admin_input(
             context,
-            update.effective_user.id if update.effective_user else 0,
-            "broadcast",
-            strings.BROADCAST_PROMPT,
+            user.id,
+            "report_reply",
+            f"Send the reply for report #{report_id}. It will be DM'd to the reporter "
+            "and the report marked resolved.",
+            {"report_id": report_id},
         )
         return
+    if data == "adm:bcast":
+        await _prompt_admin_input(context, user.id, "broadcast", strings.BROADCAST_PROMPT)
+        return
     if data == "adm:maint":
-        await _prompt_admin_input(
-            context,
-            update.effective_user.id if update.effective_user else 0,
-            "maintenance",
-            strings.MAINTENANCE_PROMPT,
-        )
+        await _prompt_admin_input(context, user.id, "maintenance", strings.MAINTENANCE_PROMPT)
+        return
+    if data.startswith("adm:bt:"):
+        await _handle_target_callback(query, context, data)
         return
     if data.startswith("adm:bcs:") or data.startswith("adm:bcc:"):
         await _handle_broadcast_callback(query, context, data)
+        return
+    if data.startswith("adm:bsc:"):
+        token = data.rsplit(":", 1)[-1]
+        store = _pending_broadcasts(context)
+        _prune_pending_broadcasts(store)
+        item = store.get(token)
+        if item is None or item["admin_id"] != user.id:
+            if query.message:
+                await query.edit_message_text(strings.BROADCAST_EXPIRED)
+            return
+        if query.message:
+            await query.edit_message_text(strings.SCHEDULE_PROMPT)
+        set_pending(
+            context,
+            user.id,
+            kind="schedule_time",
+            chat_id=user.id,
+            ttl=PENDING_BROADCAST_TTL_SECONDS,
+            data={"token": token},
+        )
+        return
+    if data.startswith("adm:sched:"):
+        try:
+            page = max(0, min(1000, int(data.rsplit(":", 1)[-1])))
+        except ValueError:
+            return
+        await _scheduled(query, context, page)
+        return
+    if data.startswith("adm:scancel:"):
+        try:
+            schedule_id = int(data.rsplit(":", 1)[-1])
+        except ValueError:
+            return
+        await db(context).cancel_scheduled_broadcast(schedule_id)
+        await _scheduled(query, context, 0)
+        return
+    if data.startswith("adm:bhist:"):
+        try:
+            page = max(0, min(1000, int(data.rsplit(":", 1)[-1])))
+        except ValueError:
+            return
+        await _broadcast_history(query, context, page)
+        return
+
+
+async def _handle_target_callback(query, context: ContextTypes.DEFAULT_TYPE, data: str) -> None:
+    parts = data.split(":")
+    if len(parts) < 4:
+        return
+    token = parts[2]
+    choice = ":".join(parts[3:])
+    store = _pending_broadcasts(context)
+    _prune_pending_broadcasts(store)
+    item = store.get(token)
+    user = query.from_user
+    if item is None or user is None or item["admin_id"] != user.id:
+        if query.message:
+            await query.edit_message_text(strings.BROADCAST_EXPIRED)
+        return
+    if choice == "lang":
+        current = item.get("target", "").removeprefix("lang:")
+        if query.message:
+            await query.edit_message_text(
+                "Choose the target language:",
+                reply_markup=_kb_target_langs(token, current),
+            )
+        return
+    if choice == "back":
+        await _edit_preview(query, item, token)
+        return
+    if choice == "all":
+        target = "all"
+    elif choice == "act":
+        target = "active:7"
+    elif choice.startswith("l:"):
+        code = choice.split(":", 1)[1]
+        if code not in strings.AKI_LANG_CODE:
+            return
+        target = f"lang:{code}"
+    else:
+        return
+    item["target"] = target
+    item["total"] = len(await db(context).list_user_ids(target))
+    await _edit_preview(query, item, token)
 
 
 async def _handle_broadcast_callback(query, context: ContextTypes.DEFAULT_TYPE, data: str) -> None:
@@ -206,10 +415,10 @@ async def _handle_broadcast_callback(query, context: ContextTypes.DEFAULT_TYPE, 
         if query.message:
             await query.edit_message_text(strings.BROADCAST_CANCELLED)
         return
-    if query.message:
-        await query.edit_message_text(strings.BROADCAST_SENDING.format(total=item["total"]))
     if item["kind"] == "maintenance":
         await db(context).set_state("maintenance_announced", "1")
+    if query.message:
+        await query.edit_message_text(strings.BROADCAST_SENDING.format(total=item["total"]))
     schedule_broadcast(
         context.application,
         context.bot,
@@ -217,13 +426,397 @@ async def _handle_broadcast_callback(query, context: ContextTypes.DEFAULT_TYPE, 
         message=item["message"],
         kind=item["kind"],
         parse_mode=item.get("parse_mode"),
+        target=item.get("target", "all"),
     )
     logger.info(
-        "Scheduled %s from admin %s to %s users",
+        "Scheduled %s from admin %s to %s users (target=%s)",
         item["kind"],
         item["admin_id"],
         item["total"],
+        item.get("target", "all"),
     )
+
+
+def _parse_schedule_time(raw: str) -> datetime | None:
+    text = raw.strip()
+    match = _SCHEDULE_RELATIVE.match(text)
+    if match:
+        amount = int(match.group(1))
+        unit = match.group(2).lower()
+        if amount <= 0:
+            return None
+        delta = {
+            "m": timedelta(minutes=amount),
+            "h": timedelta(hours=amount),
+            "d": timedelta(days=amount),
+        }[unit]
+        return datetime.now(UTC).replace(microsecond=0) + delta
+    match = _SCHEDULE_ABSOLUTE.match(text)
+    if match:
+        try:
+            return datetime(
+                int(match.group(1)),
+                int(match.group(2)),
+                int(match.group(3)),
+                int(match.group(4)),
+                int(match.group(5)),
+                tzinfo=UTC,
+            )
+        except ValueError:
+            return None
+    return None
+
+
+async def receive_schedule_text(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    data: dict[str, Any],
+    raw_text: str,
+) -> None:
+    if not update.message or not update.effective_user:
+        return
+    if not _is_admin(update, context):
+        return
+    token = str(data.get("token") or "")
+    store = _pending_broadcasts(context)
+    _prune_pending_broadcasts(store)
+    item = store.get(token)
+    if item is None or item["admin_id"] != update.effective_user.id:
+        await update.message.reply_text(strings.BROADCAST_EXPIRED)
+        return
+    when = _parse_schedule_time(raw_text)
+    if when is None:
+        await update.message.reply_text(strings.SCHEDULE_INVALID)
+        set_pending(
+            context,
+            update.effective_user.id,
+            kind="schedule_time",
+            chat_id=update.effective_user.id,
+            ttl=PENDING_BROADCAST_TTL_SECONDS,
+            data={"token": token},
+        )
+        return
+    if when <= datetime.now(UTC):
+        await update.message.reply_text(strings.SCHEDULE_PAST)
+        set_pending(
+            context,
+            update.effective_user.id,
+            kind="schedule_time",
+            chat_id=update.effective_user.id,
+            ttl=PENDING_BROADCAST_TTL_SECONDS,
+            data={"token": token},
+        )
+        return
+    schedule_id = await db(context).add_scheduled_broadcast(
+        item["admin_id"],
+        item["kind"],
+        item["message"],
+        item.get("parse_mode"),
+        item.get("target", "all"),
+        when.replace(microsecond=0).isoformat(),
+    )
+    store.pop(token, None)
+    await update.message.reply_text(
+        strings.SCHEDULE_DONE.format(
+            schedule_id=schedule_id,
+            when=when.strftime("%Y-%m-%d %H:%M"),
+            target=_target_label(item.get("target", "all")),
+            total=item["total"],
+        )
+    )
+
+
+async def _scheduled(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
+    rows = await db(context).list_scheduled_broadcasts(
+        limit=SCHEDULE_PAGE + 1, offset=page * SCHEDULE_PAGE, status="pending"
+    )
+    has_more = len(rows) > SCHEDULE_PAGE
+    rows = rows[:SCHEDULE_PAGE]
+    lines = ["🕒 <b>Scheduled announcements</b>\n\n"]
+    buttons: list[list[InlineKeyboardButton]] = []
+    for row in rows:
+        when = str(row["run_at"])[:16].replace("T", " ")
+        lines.append(
+            f"<b>#{row['id']}</b> <code>{html.escape(when)} UTC</code> · "
+            f"{html.escape(_target_label(row.get('target', 'all')))}\n"
+            f"{html.escape(_truncate(str(row['message']), 180))}\n\n"
+        )
+        buttons.append(
+            [InlineKeyboardButton(f"Cancel #{row['id']}", callback_data=f"adm:scancel:{row['id']}")]
+        )
+    if not rows:
+        lines.append("<i>No pending scheduled announcements.</i>")
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("Prev", callback_data=f"adm:sched:{page - 1}"))
+    if has_more:
+        nav.append(InlineKeyboardButton("Next", callback_data=f"adm:sched:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton("‹ Admin", callback_data="adm:menu")])
+    if query.message:
+        await query.edit_message_text(
+            "".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
+
+
+async def _broadcast_history(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
+    rows = await db(context).list_broadcasts(
+        limit=BROADCAST_HISTORY_PAGE + 1, offset=page * BROADCAST_HISTORY_PAGE
+    )
+    has_more = len(rows) > BROADCAST_HISTORY_PAGE
+    rows = rows[:BROADCAST_HISTORY_PAGE]
+    lines = ["📜 <b>Broadcast history</b>\n\n"]
+    for row in rows:
+        when = str(row["ts"])[:16].replace("T", " ")
+        lines.append(
+            f"<b>#{row['id']}</b> <code>{html.escape(when)}</code> "
+            f"· {html.escape(str(row['kind']))} · "
+            f"{html.escape(_target_label(row.get('target', 'all')))}\n"
+            f"<code>{row['sent']}/{row['total']}</code> sent · "
+            f"<code>{row['blocked']}</code> blocked · "
+            f"<code>{row['failed']}</code> failed · "
+            f"{html.escape(str(row['status']))}\n"
+            f"{html.escape(_truncate(str(row['message']), 120))}\n\n"
+        )
+    if not rows:
+        lines.append("<i>No broadcasts yet.</i>")
+    buttons: list[list[InlineKeyboardButton]] = []
+    nav: list[InlineKeyboardButton] = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("Prev", callback_data=f"adm:bhist:{page - 1}"))
+    if has_more:
+        nav.append(InlineKeyboardButton("Next", callback_data=f"adm:bhist:{page + 1}"))
+    if nav:
+        buttons.append(nav)
+    buttons.append([InlineKeyboardButton("‹ Admin", callback_data="adm:menu")])
+    if query.message:
+        await query.edit_message_text(
+            "".join(lines),
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup(buttons),
+        )
+
+
+async def receive_report_reply(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    data: dict[str, Any],
+    raw_text: str,
+) -> None:
+    if not update.message or not update.effective_user:
+        return
+    if not _is_admin(update, context):
+        return
+    reply = raw_text.strip()
+    if not reply:
+        await update.message.reply_text("Reply is empty.")
+        return
+    if len(reply) > 2000:
+        await update.message.reply_text("Reply is too long. Keep it under 2000 characters.")
+        return
+    try:
+        report_id = int(data.get("report_id"))
+    except (TypeError, ValueError):
+        await update.message.reply_text("Report not found.")
+        return
+    row = await db(context).reply_report(report_id, reply)
+    if row is None:
+        await update.message.reply_text("Report not found or already resolved.")
+        return
+    user_id = row.get("user_id")
+    if user_id is not None:
+        try:
+            await context.bot.send_message(
+                chat_id=int(user_id),
+                text=(
+                    f"📩 <b>Admin replied to your report #{report_id}</b>\n\n{html.escape(reply)}"
+                ),
+                parse_mode=ParseMode.HTML,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Could not deliver reply for report #%s: %s", report_id, type(exc).__name__
+            )
+    await update.message.reply_text(f"Reply sent for report #{report_id} and report resolved.")
+
+
+def _user_detail_text(user) -> str:
+    return (
+        "👤 <b>User details</b>\n\n"
+        f"<b>Name</b>: {html.escape(user.first_name or '-')}\n"
+        f"<b>Username</b>: <code>{html.escape(user.username or '-')}</code>\n"
+        f"<b>ID</b>: <code>{user.user_id}</code>\n"
+        f"<b>Status</b>: {'🚫 banned' if user.is_banned else '✅ active'}\n"
+        f"<b>Question language</b>: <code>{html.escape(user.aki_lang)}</code>\n"
+        f"<b>UI language</b>: <code>{html.escape(user.ui_lang)}</code>\n"
+        f"<b>Theme</b>: <code>{html.escape(user.aki_theme)}</code>\n"
+        f"<b>Child mode</b>: <code>{'on' if user.child_mode else 'off'}</code>\n\n"
+        f"<b>Games</b>: <code>{user.total_guess}</code> · "
+        f"<b>Correct</b>: <code>{user.correct_guess}</code> · "
+        f"<b>Wrong</b>: <code>{user.wrong_guess}</code>\n"
+        f"<b>Streak</b>: <code>{user.current_streak}</code> "
+        f"(best <code>{user.longest_streak}</code>)\n"
+        f"<b>Last seen</b>: <code>{html.escape(user.last_seen_at[:16])}</code>"
+    )
+
+
+def _kb_user(user, admin_ids: frozenset[int]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    if user.user_id not in admin_ids:
+        if user.is_banned:
+            rows.append(
+                [InlineKeyboardButton("✅ Unban", callback_data=f"adm:unban:{user.user_id}")]
+            )
+        else:
+            rows.append([InlineKeyboardButton("🚫 Ban", callback_data=f"adm:ban:{user.user_id}")])
+    rows.append([InlineKeyboardButton("‹ Users", callback_data="adm:users:0")])
+    return InlineKeyboardMarkup(rows)
+
+
+async def receive_find_user_text(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, raw_text: str
+) -> None:
+    if not update.message or not update.effective_user:
+        return
+    if not _is_admin(update, context):
+        return
+    try:
+        user_id = int(raw_text.strip())
+    except ValueError:
+        await update.message.reply_text("Send a numeric Telegram user ID.")
+        return
+    user = await db(context).get_user(user_id)
+    if user is None:
+        await update.message.reply_text("User not found.")
+        return
+    await update.message.reply_text(
+        _user_detail_text(user),
+        parse_mode=ParseMode.HTML,
+        reply_markup=_kb_user(user, settings(context).admin_ids),
+    )
+
+
+async def _set_banned_callback(query, context, target_id: int, banned: bool) -> None:
+    if target_id in settings(context).admin_ids:
+        if query.message:
+            await query.message.edit_text(
+                "Cannot restrict an admin account.",
+                reply_markup=_kb_back(),
+            )
+        return
+    await db(context).set_banned(target_id, banned)
+    user = await db(context).get_user(target_id)
+    if query.message:
+        if user is None:
+            await query.message.edit_text("User not found.", reply_markup=_kb_back())
+            return
+        await query.message.edit_text(
+            _user_detail_text(user),
+            parse_mode=ParseMode.HTML,
+            reply_markup=_kb_user(user, settings(context).admin_ids),
+        )
+
+
+async def _overview(query, context: ContextTypes.DEFAULT_TYPE) -> None:
+    database = db(context)
+    cfg = settings(context)
+    users = await database.total_users()
+    games_total = await database.total_games()
+    open_reports = await database.count_open_reports()
+    pending_schedule = await database.count_pending_scheduled()
+    active = sessions(context).active_count
+    now = datetime.now(UTC)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+    week_start = (now - timedelta(days=now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    week_end = week_start + timedelta(days=7)
+    day = await database.period_stats(day_start.isoformat(), day_end.isoformat())
+    week = await database.period_stats(week_start.isoformat(), week_end.isoformat())
+    new_today = await database.count_users_since(day_start.isoformat())
+    top_streak_rows = await database.leaderboard("current_streak", limit=1)
+    top_streak = top_streak_rows[0] if top_streak_rows else None
+    latest = await database.latest_broadcast()
+    maintenance_state = await database.get_state("maintenance_announced")
+    backup_at = await database.get_state("backup_last_at")
+    backup_status = await database.get_state("backup_last_status")
+    game_service = context.application.bot_data.get("games")
+    uptime_start = getattr(game_service, "started_at", None)
+    if isinstance(uptime_start, datetime):
+        delta = now - uptime_start
+        hours, rem = divmod(int(delta.total_seconds()), 3600)
+        minutes = rem // 60
+        uptime = f"{hours}h {minutes}m"
+    else:
+        uptime = "?"
+    last_success = getattr(game_service, "last_success_at", None)
+    last_error = getattr(game_service, "last_error_at", None)
+    last_error_type = getattr(game_service, "last_error_type", None)
+    error_count = getattr(game_service, "error_count", 0)
+    success_count = getattr(game_service, "success_count", 0)
+    backup_line = "disabled"
+    if cfg.backup_enabled:
+        if backup_at:
+            backup_line = f"{backup_status or 'ok'} · {str(backup_at)[:16].replace('T', ' ')}"
+        else:
+            backup_line = "pending first run"
+    broadcast_line = "none"
+    if latest:
+        broadcast_line = f"#{latest['id']} {latest['sent']}/{latest['total']} · {latest['status']}"
+    streak_line = "—"
+    if top_streak is not None:
+        streak_line = (
+            f"<b>{html.escape(top_streak.display_name)}</b> · "
+            f"<code>{int(top_streak.value)}</code> days"
+        )
+    text = (
+        f"📊 <b>Bot status</b>\n"
+        f"<i>{now.strftime('%Y-%m-%d %H:%M')} UTC</i>\n\n"
+        f"<b>⚙️ Service</b>\n"
+        f"• State: <b>🟢 Online</b>\n"
+        f"• Version: <code>{__version__}</code>\n"
+        f"• Uptime: <code>{uptime}</code>\n"
+        f"• Solver: <code>{html.escape(cfg.solver_url or 'none')}</code>\n"
+        f"• Maintenance: <code>{'pending restart' if maintenance_state == '1' else 'off'}</code>\n"
+        f"• Last success: <code>{html.escape(str(last_success or 'never')[:19])}</code>\n"
+        f"• Last error: <code>{html.escape(str(last_error or 'none'))}</code>"
+        f"{f' ({html.escape(str(last_error_type))})' if last_error_type else ''}\n"
+        f"• Calls: <code>{success_count}</code> ok · <code>{error_count}</code> failed\n\n"
+        f"<b>👥 Community</b>\n"
+        f"• Users: <code>{users}</code> (+<code>{new_today}</code> today)\n"
+        f"• Top streak: {streak_line}\n"
+        f"• Live sessions: <code>{active}</code>\n\n"
+        f"<b>🎮 Gameplay</b>\n"
+        f"• Total games: <code>{games_total}</code>\n"
+        f"• Today: <code>{day['starts']}</code> played · "
+        f"<code>{day['wins']}</code> wins · <code>{day['losses']}</code> losses\n"
+        f"• This week: <code>{week['starts']}</code> played · "
+        f"<code>{week['wins']}</code> wins · <code>{week['losses']}</code> losses\n\n"
+        f"<b>📬 Admin queue</b>\n"
+        f"• Open reports: <code>{open_reports}</code>\n"
+        f"• Scheduled: <code>{pending_schedule}</code>\n"
+        f"• Last broadcast: <code>{html.escape(broadcast_line)}</code>\n"
+        f"• Backup: <code>{html.escape(backup_line)}</code>"
+    )
+    keyboard = InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("🔄 Refresh", callback_data="adm:ov"),
+                InlineKeyboardButton("👥 Users", callback_data="adm:users:0"),
+            ],
+            [
+                InlineKeyboardButton("📬 Reports", callback_data="adm:reports:0"),
+                InlineKeyboardButton("📣 Broadcast", callback_data="adm:bcast"),
+            ],
+            [InlineKeyboardButton("‹ Admin", callback_data="adm:menu")],
+        ]
+    )
+    if query.message:
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
 
 
 async def _reports(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
@@ -232,12 +825,12 @@ async def _reports(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None
     )
     has_more = len(rows) > REPORT_PAGE
     rows = rows[:REPORT_PAGE]
-    lines = ["<b>Open reports</b>\n\n"]
+    lines = ["📬 <b>Open reports</b>\n\n"]
     report_buttons: list[list[InlineKeyboardButton]] = []
     for r in rows:
         name = r.get("username") or r.get("first_name") or ""
         lines.append(
-            f"<b>#{r['id']}</b> <code>{html.escape(str(r['ts']))}</code> "
+            f"<b>#{r['id']}</b> <code>{html.escape(str(r['ts'])[:16])}</code> "
             f"user <code>{r['user_id']}</code> {html.escape(str(name))}\n"
             f"{html.escape(_truncate(str(r['message']), 400))}\n"
         )
@@ -250,14 +843,12 @@ async def _reports(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None
         lines.append("\n")
         report_buttons.append(
             [
-                InlineKeyboardButton(
-                    f"Resolve #{r['id']}",
-                    callback_data=f"adm:rslv:{r['id']}",
-                )
+                InlineKeyboardButton(f"💬 Reply #{r['id']}", callback_data=f"adm:rpl:{r['id']}"),
+                InlineKeyboardButton(f"✅ Resolve #{r['id']}", callback_data=f"adm:rslv:{r['id']}"),
             ]
         )
     if not rows:
-        lines.append("<i>none</i>")
+        lines.append("<i>No open reports.</i>")
     nav: list[InlineKeyboardButton] = []
     if page > 0:
         nav.append(InlineKeyboardButton("Prev", callback_data=f"adm:reports:{page - 1}"))
@@ -265,7 +856,7 @@ async def _reports(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None
         nav.append(InlineKeyboardButton("Next", callback_data=f"adm:reports:{page + 1}"))
     if nav:
         report_buttons.append(nav)
-    report_buttons.append([InlineKeyboardButton("< Admin", callback_data="adm:menu")])
+    report_buttons.append([InlineKeyboardButton("‹ Admin", callback_data="adm:menu")])
     if query.message:
         await query.edit_message_text(
             "".join(lines),
@@ -274,43 +865,31 @@ async def _reports(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None
         )
 
 
-async def _overview(query, context: ContextTypes.DEFAULT_TYPE) -> None:
-    database = db(context)
-    users = await database.total_users()
-    games = await database.total_games()
-    open_reports = await database.count_open_reports()
-    active = sessions(context).active_count
-    cfg = settings(context)
-    text = (
-        "<b>Overview</b>\n\n"
-        f"Users: <code>{users}</code>\n"
-        f"Games started: <code>{games}</code>\n"
-        f"Live sessions: <code>{active}</code>\n"
-        f"Open reports: <code>{open_reports}</code>\n"
-        f"Solver: <code>{html.escape(cfg.solver_url or 'none')}</code>\n"
-        f"DB: <code>{html.escape(str(cfg.database_path))}</code>"
-    )
-    if query.message:
-        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=_kb_back())
-
-
 async def _users(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
     rows = await db(context).list_users(offset=page * PAGE, limit=PAGE + 1)
     has_more = len(rows) > PAGE
     rows = rows[:PAGE]
-    lines = ["<b>Recent users</b>\n"]
+    lines = ["👥 <b>Recent users</b>\n\n"]
     for u in rows:
         name = html.escape(u.display_name)
-        lines.append(f"- <code>{u.user_id}</code> {name} - {u.correct_guess}W/{u.total_guess}G\n")
+        flag = " 🚫" if u.is_banned else ""
+        lines.append(
+            f"- <code>{u.user_id}</code> {name}{flag} - "
+            f"{u.correct_guess}W/{u.total_guess}G · 🔥{u.current_streak}\n"
+        )
     if not rows:
         lines.append("<i>empty</i>")
+    rows_kb: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton("🔍 Find user", callback_data="adm:find")]
+    ]
     nav: list[InlineKeyboardButton] = []
     if page > 0:
         nav.append(InlineKeyboardButton("Prev", callback_data=f"adm:users:{page - 1}"))
     if has_more:
         nav.append(InlineKeyboardButton("Next", callback_data=f"adm:users:{page + 1}"))
-    rows_kb = [nav] if nav else []
-    rows_kb.append([InlineKeyboardButton("< Admin", callback_data="adm:menu")])
+    if nav:
+        rows_kb.append(nav)
+    rows_kb.append([InlineKeyboardButton("‹ Admin", callback_data="adm:menu")])
     if query.message:
         await query.edit_message_text(
             "".join(lines),
@@ -321,12 +900,12 @@ async def _users(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
 
 async def _events(query, context: ContextTypes.DEFAULT_TYPE, page: int) -> None:
     events = await db(context).recent_events(limit=20)
-    lines = ["<b>Recent events</b>\n"]
+    lines = ["🧾 <b>Recent events</b>\n\n"]
     for e in events:
         uid = e.get("user_id") or "-"
         uname = e.get("username") or e.get("first_name") or ""
         lines.append(
-            f"<code>{html.escape(str(e['ts']))}</code> "
+            f"<code>{html.escape(str(e['ts'])[:16])}</code> "
             f"<b>{html.escape(e['event_type'])}</b> "
             f"{uid} {html.escape(str(uname))}\n"
         )
@@ -359,33 +938,27 @@ async def receive_admin_text(
             strings.BROADCAST_TOO_LONG.format(limit=BROADCAST_MAX_LENGTH)
         )
         return
-    total = await db(context).total_users()
+    target = "all"
+    total = len(await db(context).list_user_ids(target))
     parse_mode = detect_parse_mode(text)
     store = _pending_broadcasts(context)
     _prune_pending_broadcasts(store)
     token = secrets.token_hex(4)
-    store[token] = {
+    item = {
         "admin_id": update.effective_user.id,
         "kind": kind,
         "message": text,
         "parse_mode": parse_mode,
+        "target": target,
         "ts": time.monotonic(),
         "total": total,
     }
-    template = strings.MAINTENANCE_PREVIEW if kind == "maintenance" else strings.BROADCAST_PREVIEW
-    preview = template.format(total=total, message=text)
+    store[token] = item
     try:
         await update.message.reply_text(
-            preview,
+            _preview_text(item),
             parse_mode=parse_mode,
-            reply_markup=InlineKeyboardMarkup(
-                [
-                    [
-                        InlineKeyboardButton("Send to all", callback_data=f"adm:bcs:{token}"),
-                        InlineKeyboardButton("Cancel", callback_data=f"adm:bcc:{token}"),
-                    ]
-                ]
-            ),
+            reply_markup=_kb_broadcast(token, item),
         )
     except BadRequest as exc:
         store.pop(token, None)
@@ -410,10 +983,7 @@ async def cmd_broadcast(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     text = _command_payload(update)
     if not text:
         await _prompt_admin_input(
-            context,
-            update.effective_user.id,
-            "broadcast",
-            strings.BROADCAST_PROMPT,
+            context, update.effective_user.id, "broadcast", strings.BROADCAST_PROMPT
         )
         return
     await receive_admin_text(update, context, "broadcast", text)
@@ -428,10 +998,7 @@ async def cmd_maintenance(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     text = _command_payload(update)
     if not text:
         await _prompt_admin_input(
-            context,
-            update.effective_user.id,
-            "maintenance",
-            strings.MAINTENANCE_PROMPT,
+            context, update.effective_user.id, "maintenance", strings.MAINTENANCE_PROMPT
         )
         return
     await receive_admin_text(update, context, "maintenance", text)

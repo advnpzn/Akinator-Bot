@@ -11,6 +11,7 @@ from telegram import BotCommand, Update
 from telegram.ext import AIORateLimiter, Application, ContextTypes
 
 from akinator_bot import strings
+from akinator_bot.automation import run_scheduled_tasks
 from akinator_bot.broadcast import schedule_broadcast
 from akinator_bot.config import Settings, get_settings
 from akinator_bot.controller import GameController
@@ -32,6 +33,7 @@ async def maintenance(app: Application) -> None:
         if app.running:
             await app.bot_data["controller"].cleanup()
             await app.bot_data["db"].ping()
+            await run_scheduled_tasks(app, settings)
             # No handler keeps user/chat state in PTB's process dictionaries.
             for user_id in list(app.user_data):
                 app.drop_user_data(user_id)
@@ -60,10 +62,13 @@ async def _post_init(app: Application) -> None:
                         ("play", "Start a game"),
                         ("cancel", "Cancel current game"),
                         ("me", "Your stats"),
+                        ("history", "Recent games"),
                         ("leaderboard", "Rankings"),
                         ("language", "Question language"),
                         ("theme", "Characters, animals, or objects"),
                         ("childmode", "NSFW filter"),
+                        ("uilang", "Interface language"),
+                        ("report", "Report a problem"),
                         ("help", "How to play"),
                         ("stats", "Global counters"),
                     )

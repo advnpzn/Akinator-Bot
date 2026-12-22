@@ -39,6 +39,8 @@ class GameSession:
     language: str = "en"
     theme: str = "c"
     child_mode: bool = True
+    ui_lang: str = "en"
+    challenge_from: int | None = None
     chat_id: int | None = None
     message_id: int | None = None
     inline_message_id: str | None = None
@@ -69,6 +71,8 @@ class SessionManager:
         language: str,
         child_mode: bool,
         theme: str = "c",
+        ui_lang: str = "en",
+        challenge_from: int | None = None,
         chat_id: int | None = None,
         message_id: int | None = None,
         inline_message_id: str | None = None,
@@ -88,6 +92,8 @@ class SessionManager:
                 language=language,
                 child_mode=child_mode,
                 theme=theme,
+                ui_lang=ui_lang,
+                challenge_from=challenge_from,
                 chat_id=chat_id,
                 message_id=message_id,
                 inline_message_id=inline_message_id,

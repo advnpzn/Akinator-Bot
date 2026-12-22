@@ -1,0 +1,54 @@
+"""Recent game history."""
+
+from __future__ import annotations
+
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import Application, CommandHandler, ContextTypes
+
+from akinator_bot.handlers.common import db, ensure_user
+from akinator_bot.i18n import t
+
+
+async def render_history_text(database, user_id: int, lang: str = "en") -> str:
+    rows = await database.list_user_games(user_id, limit=8)
+    lines = [t(lang, "HISTORY_TITLE")]
+    if not rows:
+        lines.append(t(lang, "HISTORY_EMPTY"))
+        return "".join(lines)
+    for row in rows:
+        status = str(row.get("status") or "failed")
+        status_text = t(lang, f"GAME_STATUS_{status}")
+        when = str(row.get("started_at") or "")[:16].replace("T", " ")
+        lines.append(
+            t(
+                lang,
+                "HISTORY_LINE",
+                icon="🎮",
+                when=when,
+                status=status_text,
+                questions=int(row.get("questions") or 0),
+            )
+        )
+    return "".join(lines)
+
+
+async def send_history(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, *, edit: bool = False
+) -> None:
+    user = await ensure_user(update, context)
+    text = await render_history_text(db(context), user.user_id, user.ui_lang)
+    if edit and update.callback_query and update.callback_query.message:
+        await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML)
+    elif update.message:
+        await update.message.reply_text(text, parse_mode=ParseMode.HTML)
+    elif update.callback_query and update.callback_query.message:
+        await update.callback_query.message.reply_text(text, parse_mode=ParseMode.HTML)
+
+
+async def cmd_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await send_history(update, context)
+
+
+def register(app: Application) -> None:
+    app.add_handler(CommandHandler("history", cmd_history))

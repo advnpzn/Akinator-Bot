@@ -94,24 +94,34 @@ REPORT_ADMIN_NOTICE = (
 )
 
 BROADCAST_PROMPT = (
-    "Send the message to broadcast to all users as plain text.\nSend /admin to cancel."
+    "Send the message to broadcast. Line breaks and Telegram HTML tags such as "
+    "&lt;b&gt;, &lt;i&gt;, &lt;code&gt; are supported.\nSend /admin to cancel."
 )
 MAINTENANCE_PROMPT = (
-    "Send the offline/maintenance notice for all users as plain text.\n"
+    "Send the offline/maintenance notice. Line breaks and HTML tags are supported.\n"
     "The bot will automatically announce when it is back online after its next start.\n"
     "Send /admin to cancel."
 )
 BROADCAST_TOO_LONG = "Message is too long. Keep it under {limit} characters."
 BROADCAST_EMPTY = "Message is empty. Nothing was sent."
-BROADCAST_PREVIEW = "Preview ({total} users):\n\n{message}\n\nSend this message to all users?"
+BROADCAST_PREVIEW = "Preview ({target} · {total} users):\n\n{message}\n\nSend this message?"
 MAINTENANCE_PREVIEW = (
-    "Maintenance notice preview ({total} users):\n\n{message}\n\n"
+    "Maintenance notice preview ({target} · {total} users):\n\n{message}\n\n"
     "Send it now and automatically announce when the bot is back online?"
 )
 BROADCAST_SENDING = "Sending to {total} users..."
 BROADCAST_CANCELLED = "Broadcast cancelled."
 BROADCAST_EXPIRED = "This broadcast preview expired. Start again from /admin."
 BACK_ONLINE_MSG = "Akinator bot is back online. Use /play to start a new game."
+SCHEDULE_PROMPT = (
+    "When should this announcement be sent (UTC)?\n"
+    "Send 30m, 2h, 1d, or YYYY-MM-DD HH:MM.\nSend /admin to cancel."
+)
+SCHEDULE_INVALID = "Invalid schedule time. Use 30m, 2h, 1d, or YYYY-MM-DD HH:MM UTC."
+SCHEDULE_PAST = "That time is in the past. Send a future time in UTC."
+SCHEDULE_DONE = (
+    "Scheduled broadcast #{schedule_id} for {when} UTC\nTarget: {target} · {total} users"
+)
 
 WIN_CAPTION = "I think it's <b>{name}</b>!\n<i>{desc}</i>\n\nWas I correct?"
 

@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import akipy
 import httpx
 from akipy.async_akinator import Akinator
 
+from akinator_bot import i18n
 from akinator_bot.sessions import GamePhase, GameSession
 
 if TYPE_CHECKING:
@@ -27,6 +29,21 @@ class GameService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
         self._sem = asyncio.Semaphore(settings.max_concurrent_aki_calls)
+        self.started_at = datetime.now(UTC)
+        self.last_success_at: str | None = None
+        self.last_error_at: str | None = None
+        self.last_error_type: str | None = None
+        self.success_count = 0
+        self.error_count = 0
+
+    def record_success(self) -> None:
+        self.last_success_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+        self.success_count += 1
+
+    def record_error(self, exc: BaseException) -> None:
+        self.last_error_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+        self.last_error_type = type(exc).__name__
+        self.error_count += 1
 
     @asynccontextmanager
     async def slot(self):
@@ -79,6 +96,7 @@ class GameService:
                 session.aki = None
                 raise
         self.transition(session)
+        self.record_success()
         return aki
 
     async def answer(self, session: GameSession, choice: str) -> Akinator:
@@ -93,6 +111,7 @@ class GameService:
             else:
                 await aki.answer(choice)
         self.transition(session)
+        self.record_success()
         return aki
 
     async def confirm_win(self, session: GameSession, yes: bool) -> Akinator:
@@ -105,6 +124,7 @@ class GameService:
             else:
                 await aki.exclude()
         self.transition(session)
+        self.record_success()
         return aki
 
     @staticmethod
@@ -114,19 +134,19 @@ class GameService:
         return isinstance(exc, (UpstreamBusy, akipy.CantGoBackAnyFurther, akipy.InvalidChoiceError))
 
     @staticmethod
-    def map_error(exc: BaseException) -> str:
+    def map_error(exc: BaseException, lang: str | None = "en") -> str:
         if isinstance(exc, UpstreamBusy):
-            return str(exc)
+            return i18n.t(lang, "ERR_UPSTREAM_BUSY")
         if isinstance(exc, akipy.CantGoBackAnyFurther):
-            return "You are already at the first question."
+            return i18n.t(lang, "ERR_BACK")
         if isinstance(exc, akipy.InvalidChoiceError):
-            return "Invalid answer. Please use the current buttons."
+            return i18n.t(lang, "ERR_INVALID")
         if isinstance(exc, akipy.CloudflareBlockedError):
-            return "Akinator is temporarily unavailable. Please try a new game later."
+            return i18n.t(lang, "ERR_BLOCKED")
         if isinstance(exc, akipy.SolverError):
-            return "The challenge solver failed. Please start a new game."
+            return i18n.t(lang, "ERR_SOLVER")
         if isinstance(exc, (akipy.AkinatorServerError, TimeoutError)):
-            return "This game expired or could not be confirmed. Please start a new game."
+            return i18n.t(lang, "ERR_EXPIRED")
         # akipy 1.7.0 can mask an HTTP failure with a constructor TypeError.
         logger.warning("Game request failed: %s", type(exc).__name__)
-        return "Akinator could not confirm this action. Please start a new game."
+        return i18n.t(lang, "ERR_GENERIC")

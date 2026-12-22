@@ -29,11 +29,18 @@ def set_pending(
     kind: str,
     chat_id: int,
     ttl: int = DEFAULT_TTL_SECONDS,
+    data: dict[str, Any] | None = None,
 ) -> None:
     now = time.monotonic()
     store = _store(context)
     _prune(store, now)
-    store[user_id] = {"kind": kind, "ts": now, "ttl": ttl, "chat_id": chat_id}
+    store[user_id] = {
+        "kind": kind,
+        "ts": now,
+        "ttl": ttl,
+        "chat_id": chat_id,
+        "data": data or {},
+    }
 
 
 def clear_pending(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> None:
@@ -54,7 +61,12 @@ async def _clear_on_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
     parts = message.text.split(maxsplit=1)
     command = parts[0].split("@", 1)[0].lower()
-    if len(parts) == 1 and command in {"/report", "/broadcast", "/maintenance"}:
+    if len(parts) == 1 and command in {
+        "/report",
+        "/broadcast",
+        "/maintenance",
+        "/schedule",
+    }:
         return
     clear_pending(context, user.id)
 
@@ -70,6 +82,7 @@ async def handle_pending_text(update: Update, context: ContextTypes.DEFAULT_TYPE
     item = take_pending(context, user.id)
     if item is None:
         return
+    data = item.get("data") or {}
     if item["kind"] == "report":
         from akinator_bot.handlers.report import submit_report_text
 
@@ -78,6 +91,18 @@ async def handle_pending_text(update: Update, context: ContextTypes.DEFAULT_TYPE
         from akinator_bot.handlers.admin import receive_admin_text
 
         await receive_admin_text(update, context, item["kind"], message.text)
+    elif item["kind"] == "report_reply":
+        from akinator_bot.handlers.admin import receive_report_reply
+
+        await receive_report_reply(update, context, data, message.text)
+    elif item["kind"] == "find_user":
+        from akinator_bot.handlers.admin import receive_find_user_text
+
+        await receive_find_user_text(update, context, message.text)
+    elif item["kind"] == "schedule_time":
+        from akinator_bot.handlers.admin import receive_schedule_text
+
+        await receive_schedule_text(update, context, data, message.text)
 
 
 def register(app: Application) -> None:

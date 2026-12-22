@@ -51,6 +51,13 @@ def _integer(name: str, default: int, maximum: int = 1_000_000) -> int:
     return value
 
 
+def _hour(name: str, default: int) -> int:
+    value = int(os.getenv(name, str(default)))
+    if not 0 <= value <= 23:
+        raise ValueError(f"{name} must be between 0 and 23")
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     bot_token: str
@@ -78,6 +85,12 @@ class Settings:
     event_retention_days: int = 30
     health_path: Path = Path("/tmp/akinator-bot.health")
     register_commands: bool = False
+    backup_enabled: bool = False
+    backup_interval_hours: int = 24
+    backup_retention_days: int = 7
+    backup_dir: Path | None = None
+    leaderboard_broadcast_enabled: bool = False
+    leaderboard_broadcast_hour: int = 20
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -133,6 +146,16 @@ class Settings:
             event_retention_days=_integer("EVENT_RETENTION_DAYS", 30, 365),
             health_path=Path(os.getenv("HEALTH_PATH", "/tmp/akinator-bot.health")),
             register_commands=_bool(os.getenv("REGISTER_COMMANDS"), False),
+            backup_enabled=_bool(os.getenv("BACKUP_ENABLED"), False),
+            backup_interval_hours=_integer("BACKUP_INTERVAL_HOURS", 24, 168),
+            backup_retention_days=_integer("BACKUP_RETENTION_DAYS", 7, 365),
+            backup_dir=(
+                Path(os.environ["BACKUP_DIR"])
+                if os.getenv("BACKUP_DIR")
+                else (Path(db).parent / "backups")
+            ),
+            leaderboard_broadcast_enabled=_bool(os.getenv("LEADERBOARD_BROADCAST_ENABLED"), False),
+            leaderboard_broadcast_hour=_hour("LEADERBOARD_BROADCAST_HOUR", 20),
         )
 
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import html
 import logging
 from contextlib import suppress
 
 from akinator_bot.db import Database
 from akinator_bot.game import GameService
+from akinator_bot.i18n import t
 from akinator_bot.keyboards import error_keyboard, play_again_keyboard
 from akinator_bot.presentation import Renderer, Screen, game_screen
 from akinator_bot.sessions import GamePhase, GameSession, SessionManager
@@ -36,7 +38,8 @@ class GameController:
             await self.sessions.remove(session.session_id, locked=True)
 
     async def _error(self, bot, session: GameSession, exc: Exception) -> None:
-        message = self.games.map_error(exc)
+        message = self.games.map_error(exc, session.ui_lang)
+        self.games.record_error(exc)
         if len(self.last_errors) >= 500:
             self.last_errors.pop(next(iter(self.last_errors)), None)
         self.last_errors[session.user_id] = {
@@ -53,7 +56,11 @@ class GameController:
             )
             return
         try:
-            await self.renderer.edit(bot, session, Screen(message, keyboard=error_keyboard()))
+            await self.renderer.edit(
+                bot,
+                session,
+                Screen(message, keyboard=error_keyboard(session.ui_lang)),
+            )
         finally:
             await self._close(session, "failed")
 
@@ -67,7 +74,12 @@ class GameController:
             session.phase = GamePhase.STARTING
             try:
                 await self.games.start_akinator(session)
-                if not await self.db.start_game(session.session_id, session.user_id):
+                if not await self.db.start_game(
+                    session.session_id,
+                    session.user_id,
+                    chat_id=session.chat_id,
+                    challenge_from=session.challenge_from,
+                ):
                     raise RuntimeError("Game was already started")
             except Exception as exc:
                 await self._error(bot, session, exc)
@@ -91,8 +103,52 @@ class GameController:
         try:
             await self.db.finish_game(session.session_id, outcome)
             await self.render(bot, session)
+            if session.challenge_from and bot is not None:
+                await self._notify_challenge(bot, session, outcome)
         finally:
             await self.sessions.remove(session.session_id, locked=True)
+
+    async def _notify_challenge(self, bot, session: GameSession, outcome: str) -> None:
+        creator_id = session.challenge_from
+        if not creator_id or creator_id == session.user_id:
+            return
+        try:
+            creator = await self.db.get_user(creator_id)
+            player = await self.db.get_user(session.user_id)
+            if creator is None or player is None:
+                return
+            creator_game = await self.db.get_last_finished_game(creator_id)
+            if creator_game and creator_game.get("status") == "correct":
+                creator_record = f"correct in {creator_game['questions']} questions"
+            elif creator_game and creator_game.get("status") == "wrong":
+                creator_record = f"wrong after {creator_game['questions']} questions"
+            else:
+                creator_record = "no finished game"
+            if outcome == "correct":
+                player_record = f"correct in {session.questions} questions"
+            elif outcome == "wrong":
+                player_record = f"wrong after {session.questions} questions"
+            else:
+                return
+            creator_msg = (
+                f"<b>🎯 Challenge accepted</b>\n\n"
+                f"<b>{html.escape(player.display_name)}</b> played your challenge: "
+                f"{html.escape(player_record)}.\n"
+                f"Your last game: {html.escape(creator_record)}."
+            )
+            player_msg = (
+                f"<b>🎯 Challenge result</b>\n\n"
+                f"You: {html.escape(player_record)}.\n"
+                f"<b>{html.escape(creator.display_name)}</b>: "
+                f"{html.escape(creator_record)}."
+            )
+            for chat_id, text in ((creator_id, creator_msg), (session.user_id, player_msg)):
+                try:
+                    await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
+                except Exception:
+                    pass
+        except Exception:
+            logger.warning("Challenge notification failed for session=%s", session.session_id)
 
     async def action(
         self, bot, session: GameSession, revision: int, choice: str, *, confirm: bool = False
@@ -144,9 +200,9 @@ class GameController:
                     bot,
                     session,
                     Screen(
-                        "Game cancelled. Use /play to start again.",
+                        t(session.ui_lang, "CANCEL_CAPTION"),
                         self.renderer.settings.assets_dir / "aki_defeat.png",
-                        play_again_keyboard(),
+                        play_again_keyboard(session.ui_lang),
                     ),
                 )
             finally:
