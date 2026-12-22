@@ -16,12 +16,32 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-class CapacityError(RuntimeError):
+class AdmissionError(RuntimeError):
+    """A new game was refused; `key` names the text that tells the player why."""
+
+    key = "ERR_GENERIC"
+
+
+class CapacityError(AdmissionError):
     """Admission was refused; existing games remain intact."""
+
+    key = "ERR_UPSTREAM_BUSY"
 
 
 class ActiveGameError(CapacityError):
     """This user already has a live game."""
+
+    key = "GAME_IN_PROGRESS"
+
+
+class BannedError(AdmissionError):
+    key = "BANNED"
+
+
+class InvitationUsedError(AdmissionError):
+    """Each shared inline invitation starts one game."""
+
+    key = "INVITE_USED"
 
 
 class GamePhase(StrEnum):
@@ -48,6 +68,7 @@ class GameSession:
     challenge_from: int | None = None
     chat_id: int | None = None
     message_id: int | None = None
+    message_thread_id: int | None = None
     inline_message_id: str | None = None
     created_at: float = field(default_factory=time.monotonic)
     last_active: float = field(default_factory=time.monotonic)
@@ -80,6 +101,7 @@ class SessionManager:
         challenge_from: int | None = None,
         chat_id: int | None = None,
         message_id: int | None = None,
+        message_thread_id: int | None = None,
         inline_message_id: str | None = None,
         phase: GamePhase = GamePhase.PENDING,
     ) -> GameSession:
@@ -101,6 +123,7 @@ class SessionManager:
                 challenge_from=challenge_from,
                 chat_id=chat_id,
                 message_id=message_id,
+                message_thread_id=message_thread_id,
                 inline_message_id=inline_message_id,
                 phase=phase,
             )

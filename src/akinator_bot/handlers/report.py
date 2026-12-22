@@ -14,7 +14,7 @@ from telegram.error import Forbidden
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import db, display_name, settings
+from akinator_bot.handlers.common import db, display_name, settings, ui_lang
 from akinator_bot.handlers.pending import clear_pending, set_pending
 from akinator_bot.i18n import t
 
@@ -22,14 +22,6 @@ logger = logging.getLogger(__name__)
 
 REPORT_COOLDOWN_SECONDS = 60
 REPORT_MAX_LENGTH = 1000
-
-
-async def _ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
-    user = update.effective_user
-    if not user:
-        return "en"
-    row = await db(context).get_user(user.id)
-    return row.ui_lang if row else "en"
 
 
 async def _refuse_banned(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> bool:
@@ -47,7 +39,7 @@ async def _prompt_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     user = update.effective_user
     if not user:
         return
-    lang = await _ui_lang(update, context)
+    lang = await ui_lang(update, context)
     prompt = t(lang, "REPORT_PROMPT")
     if chat and chat.type == "private" and message:
         target_chat_id = chat.id
@@ -72,7 +64,7 @@ async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
     if args:
         if args[0].lower() == "cancel":
             clear_pending(context, update.effective_user.id)
-            await update.message.reply_text(t(await _ui_lang(update, context), "REPORT_CANCELLED"))
+            await update.message.reply_text(t(await ui_lang(update, context), "REPORT_CANCELLED"))
             return
         await submit_report_text(update, context, " ".join(args))
         return
@@ -87,7 +79,7 @@ async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     await query.answer()
     if query.data != "report:new" or await _refuse_banned(context, user.id):
         return
-    lang = await _ui_lang(update, context)
+    lang = await ui_lang(update, context)
     try:
         await context.bot.send_message(chat_id=user.id, text=t(lang, "REPORT_PROMPT"))
     except Exception:

@@ -18,6 +18,7 @@ from akinator_bot.handlers.common import (
 )
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import challenge_keyboard, start_keyboard
+from akinator_bot.presentation import game_result
 
 logger = logging.getLogger(__name__)
 
@@ -45,17 +46,14 @@ async def _send_challenge(
         await update.message.reply_text(t(lang, "CHALLENGE_UNKNOWN"))
         return
     last_game = await db(context).get_last_finished_game(creator_id)
-    if last_game and last_game.get("status") == "correct":
-        record = f"✅ {int(last_game.get('questions') or 0)} questions"
-    elif last_game and last_game.get("status") == "wrong":
-        record = f"❌ {int(last_game.get('questions') or 0)} questions"
-    else:
-        record = t(lang, "CHALLENGE_NO_RECORD")
+    record = None
+    if last_game:
+        record = game_result(lang, last_game["status"], last_game["questions"])
     text = t(
         lang,
         "CHALLENGE_TITLE",
         name=html.escape(creator.display_name),
-        record=html.escape(record),
+        record=html.escape(record or t(lang, "CHALLENGE_NO_RECORD")),
     )
     await update.message.reply_text(
         text,

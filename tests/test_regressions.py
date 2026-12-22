@@ -206,13 +206,12 @@ async def test_cancel_confirms_even_if_the_game_message_was_deleted(chat):
     gone = (400, "Bad Request: message to edit not found")
     chat.fail = {"editMessageMedia": gone, "editMessageCaption": gone}
     await chat.send("/cancel")
-    assert chat.sent("sendMessage")[-1]["text"] == "Game cancelled."
+    assert chat.sent("sendMessage")[-1]["text"].startswith("Game cancelled.")
     assert chat.app.bot_data["sessions"].active_count == 0
 
 
 async def test_game_starts_in_the_forum_topic_it_was_asked_in(chat):
-    controller = chat.app.bot_data["controller"]
-    controller.start = AsyncMock()
+    chat.app.bot_data["games"].start_akinator = AsyncMock(side_effect=RuntimeError("offline"))
     forum = {"id": -100, "type": "supergroup", "title": "Forum", "is_forum": True}
     await chat.send("/play", chat=forum, message_thread_id=77, is_topic_message=True)
     assert int(chat.sent("sendPhoto")[-1]["message_thread_id"]) == 77

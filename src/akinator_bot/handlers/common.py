@@ -51,6 +51,13 @@ async def ensure_user(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
+async def ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
+    """The language of someone who may not have used the bot yet."""
+    user = update.effective_user
+    row = await db(context).get_user(user.id) if user else None
+    return row.ui_lang if row else "en"
+
+
 def challenge_code(context: ContextTypes.DEFAULT_TYPE, creator_id: int) -> str:
     """Signed, so only a link its creator shared can name them or notify them."""
     key = settings(context).bot_token.encode()

@@ -29,6 +29,14 @@ def escaped(value: object, limit: int = 350) -> str:
     return html.escape(str(value or "")[:limit])
 
 
+def game_result(lang: str, status: str, questions: int | None) -> str | None:
+    """How a finished game ended, or None for a game without a guess to compare."""
+    if status not in {"correct", "wrong"}:
+        return None
+    label = t(lang, "LEAD_TITLE_total_questions")
+    return f"{t(lang, f'GAME_STATUS_{status}')} · {label}: {questions or 0}"
+
+
 @dataclass(frozen=True, slots=True)
 class Screen:
     text: str

@@ -8,12 +8,19 @@ from contextlib import suppress
 
 from telegram.error import TelegramError
 
-from akinator_bot.db import Database
+from akinator_bot.db import Database, UserRow
 from akinator_bot.game import GameService
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import error_keyboard, play_again_keyboard
-from akinator_bot.presentation import Renderer, Screen, game_screen
-from akinator_bot.sessions import GamePhase, GameSession, SessionManager
+from akinator_bot.presentation import Renderer, Screen, game_result, game_screen
+from akinator_bot.sessions import (
+    BannedError,
+    GamePhase,
+    GameSession,
+    InvitationUsedError,
+    SessionManager,
+)
+from akinator_bot.themes import normalize_theme
 
 logger = logging.getLogger(__name__)
 
@@ -67,34 +74,90 @@ class GameController:
         finally:
             await self._close(session, "failed")
 
+    async def admit(
+        self,
+        user: UserRow,
+        *,
+        chat_id: int | None = None,
+        message_thread_id: int | None = None,
+        inline_message_id: str | None = None,
+        challenge_from: int | None = None,
+    ) -> GameSession:
+        """Reserve this user's one game, or raise AdmissionError with the reason.
+
+        Every rule about who may start a game lives here. Follow it with start().
+        """
+        if user.is_banned:
+            raise BannedError
+        # Retire expired entries before deciding admission; never evict live games.
+        await self.cleanup()
+        session = await self.sessions.create(
+            user.user_id,
+            language=user.aki_lang,
+            child_mode=user.child_mode,
+            theme=normalize_theme(user.aki_theme, user.aki_lang),
+            ui_lang=user.ui_lang,
+            challenge_from=challenge_from,
+            chat_id=chat_id,
+            message_thread_id=message_thread_id,
+            inline_message_id=inline_message_id,
+        )
+        try:
+            if inline_message_id and not await self.db.claim_inline(inline_message_id):
+                raise InvitationUsedError
+        except BaseException:
+            await self.sessions.remove(session.session_id)
+            raise
+        return session
+
     async def start(self, bot, session: GameSession) -> None:
+        """Show the board of an admitted game, then its first question."""
         async with session.lock:
-            if self.sessions.get(session.session_id) is not session or session.phase not in {
-                GamePhase.PENDING,
-                GamePhase.STARTING,
-            }:
+            if (
+                self.sessions.get(session.session_id) is not session
+                or session.phase != GamePhase.PENDING
+            ):
                 return
             session.phase = GamePhase.STARTING
             try:
-                await self.games.start_akinator(session)
-                if not await self.db.start_game(
-                    session.session_id,
-                    session.user_id,
-                    chat_id=session.chat_id,
-                    challenge_from=session.challenge_from,
-                    aki_lang=session.language,
-                    aki_theme=session.theme,
-                    child_mode=session.child_mode,
-                ):
-                    raise RuntimeError("Game was already started")
-            except Exception as exc:
-                await self._error(bot, session, exc)
-                return
-            if session.phase == GamePhase.DONE:
-                await self.db.finish_game(session.session_id, self.outcome(session))
-                await self._complete(bot, session)
-            else:
-                await self.render(bot, session)
+                await self._open_board(bot, session)
+                await self._begin(bot, session)
+            except BaseException:
+                # Sending may fail even when the remote game started. Retire it
+                # rather than leave a live client nobody can reach.
+                await self._close(session, "failed")
+                raise
+
+    async def _open_board(self, bot, session: GameSession) -> None:
+        if session.is_inline:
+            await self.renderer.edit(bot, session, Screen(t(session.ui_lang, "STARTING_GAME")))
+            return
+        message = await self.renderer.send_loading(
+            bot, session.chat_id, session.ui_lang, message_thread_id=session.message_thread_id
+        )
+        session.message_id = message.message_id
+
+    async def _begin(self, bot, session: GameSession) -> None:
+        try:
+            await self.games.start_akinator(session)
+            if not await self.db.start_game(
+                session.session_id,
+                session.user_id,
+                chat_id=session.chat_id,
+                challenge_from=session.challenge_from,
+                aki_lang=session.language,
+                aki_theme=session.theme,
+                child_mode=session.child_mode,
+            ):
+                raise RuntimeError("Game was already started")
+        except Exception as exc:
+            await self._error(bot, session, exc)
+            return
+        if session.phase == GamePhase.DONE:
+            await self.db.finish_game(session.session_id, self.outcome(session))
+            await self._complete(bot, session)
+        else:
+            await self.render(bot, session)
 
     @staticmethod
     def outcome(session: GameSession) -> str:
@@ -116,43 +179,31 @@ class GameController:
 
     async def _notify_challenge(self, bot, session: GameSession, outcome: str) -> None:
         creator_id = session.challenge_from
-        if not creator_id or creator_id == session.user_id:
+        if creator_id in (None, session.user_id) or outcome not in {"correct", "wrong"}:
             return
         try:
             creator = await self.db.get_user(creator_id)
             player = await self.db.get_user(session.user_id)
             if creator is None or player is None:
                 return
-            creator_game = await self.db.get_last_finished_game(creator_id)
-            if creator_game and creator_game.get("status") == "correct":
-                creator_record = f"correct in {creator_game['questions']} questions"
-            elif creator_game and creator_game.get("status") == "wrong":
-                creator_record = f"wrong after {creator_game['questions']} questions"
-            else:
-                creator_record = "no finished game"
-            if outcome == "correct":
-                player_record = f"correct in {session.questions} questions"
-            elif outcome == "wrong":
-                player_record = f"wrong after {session.questions} questions"
-            else:
-                return
-            creator_msg = (
-                f"<b>🎯 Challenge accepted</b>\n\n"
-                f"<b>{html.escape(player.display_name)}</b> played your challenge: "
-                f"{html.escape(player_record)}.\n"
-                f"Your last game: {html.escape(creator_record)}."
+            last = await self.db.get_last_finished_game(creator_id) or {}
+            scores = (
+                (player, outcome, session.questions),
+                (creator, last.get("status", ""), last.get("questions")),
             )
-            player_msg = (
-                f"<b>🎯 Challenge result</b>\n\n"
-                f"You: {html.escape(player_record)}.\n"
-                f"<b>{html.escape(creator.display_name)}</b>: "
-                f"{html.escape(creator_record)}."
-            )
-            for chat_id, text in ((creator_id, creator_msg), (session.user_id, player_msg)):
-                try:
-                    await bot.send_message(chat_id=chat_id, text=text, parse_mode="HTML")
-                except Exception:
-                    pass
+            for reader in (creator, player):
+                lines = [
+                    f"<b>{html.escape(user.display_name)}</b>: "
+                    f"{game_result(reader.ui_lang, status, questions) or '—'}"
+                    for user, status, questions in scores
+                ]
+                title = f"<b>{t(reader.ui_lang, 'CHALLENGE_RESULT_TITLE')}</b>"
+                with suppress(TelegramError):  # Either of them may have blocked the bot.
+                    await bot.send_message(
+                        chat_id=reader.user_id,
+                        text="\n".join([title, "", *lines]),
+                        parse_mode="HTML",
+                    )
         except Exception:
             logger.warning("Challenge notification failed for session=%s", session.session_id)
 
