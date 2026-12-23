@@ -32,6 +32,13 @@ jobs:
           platforms: linux/amd64
           load: true
           tags: akinator-bot:test
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.4'
+      - name: Install the test tools outside the image
+        run: |
+          uv export --frozen --only-group dev --output-file "$RUNNER_TEMP/dev.txt" --quiet
+          uv pip install --python-version 3.13 --target "$RUNNER_TEMP/test-tools" -r "$RUNNER_TEMP/dev.txt"
       - name: Test the non-root image under configured resource ceilings
         run: >-
           docker run --rm --read-only
@@ -40,5 +47,7 @@ jobs:
           --cpus 1 --memory 512m --pids-limit 64
           --cap-drop ALL --security-opt no-new-privileges:true
           --mount "type=bind,src=$GITHUB_WORKSPACE/tests,dst=/app/tests,readonly"
+          --mount "type=bind,src=$RUNNER_TEMP/test-tools,dst=/test-tools,readonly"
+          --env PYTHONPATH=/test-tools
           akinator-bot:test python -m pytest /app/tests -q -p no:cacheprovider
           -o asyncio_mode=auto -o asyncio_default_fixture_loop_scope=function
