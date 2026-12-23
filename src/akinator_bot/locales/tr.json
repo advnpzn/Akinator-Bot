@@ -49,6 +49,7 @@
   "GAME_ENDED": "Bu oyun sona erdi. Tekrar başlamak için /play'yi kullanın.",
   "GAME_ENDED_THANKS": "Oyun sona erdi. Oynadığınız için teşekkürler!",
   "GAME_EXPIRED": "Bu oyun oturumunun süresi doldu. /play ile yeni bir tane başlatın",
+  "GAME_IN_PROGRESS": "Zaten devam eden bir oyununuz var. Bitirin ya da yenisine başlamak için /cancel gönderin.",
   "GAME_STATUS_blocked": "🔒 engellendi",
   "GAME_STATUS_cancelled": "🚫 iptal edildi",
   "GAME_STATUS_correct": "✅ doğru",

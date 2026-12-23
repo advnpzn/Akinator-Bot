@@ -29,7 +29,7 @@ It does not claim million-user concurrency or automatic horizontal scaling.
   unique game IDs, expected revisions, and one final outcome per game.
 - `presentation.py`: escaped/truncated dynamic HTML, private/inline rendering,
   Telegram file IDs, byte-bounded media caches and downloads, lazy fallback.
-- `processing.py`: fixed-size lock stripes serialize updates by user. Duplicate
+- `processing.py`: one short-lived lock per user serializes updates. Duplicate
   update IDs are retained for five minutes with a 4096-entry ceiling.
 - `app.py`: bounded ingress queue/concurrency, connection pools, rate limiter,
   maintenance, process ownership, and graceful shutdown.
@@ -93,8 +93,9 @@ lazy; inline games never download/upload photos. SQLite uses WAL and a reentrant
 async transaction guard so unrelated tasks cannot commit each other's work.
 
 Profile writes are skipped when unchanged within the same day. Session cleanup and
-local health checks run every 30 seconds; retention runs hourly. Full leaderboard
-win-rate sorting and public aggregate statistics still query SQLite. Benchmark these
+local health checks run every 30 seconds; retention runs hourly. Period rankings and
+admin totals read `user_daily_stats` instead of every game, because one connection
+serves all players. The all-time win-rate ranking still sorts every user. Benchmark it
 before adding a cache: avoid extra background/services at low traffic.
 
 The bot's memory ceiling does not include the optional browser solver. A solver can

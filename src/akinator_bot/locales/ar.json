@@ -49,6 +49,7 @@
   "GAME_ENDED": "لقد انتهت هذه اللعبة. استخدم /play للبدء من جديد.",
   "GAME_ENDED_THANKS": "لقد انتهت اللعبة. شكرا للعب!",
   "GAME_EXPIRED": "انتهت صلاحية جلسة اللعبة هذه. ابدأ واحدة جديدة مع /play",
+  "GAME_IN_PROGRESS": "لديك لعبة جارية بالفعل. أكملها أو أرسل /cancel لبدء لعبة جديدة.",
   "GAME_STATUS_blocked": "🔒 محجوب",
   "GAME_STATUS_cancelled": "🚫 تم الإلغاء",
   "GAME_STATUS_correct": "✅صحيح",

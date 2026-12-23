@@ -49,6 +49,7 @@
   "GAME_ENDED": "Esta partida terminó. Usa /play para empezar otra.",
   "GAME_ENDED_THANKS": "La partida terminó. ¡Gracias por jugar!",
   "GAME_EXPIRED": "Esta partida expiró. Empieza otra con /play",
+  "GAME_IN_PROGRESS": "Ya tienes una partida en curso. Termínala o envía /cancel para empezar otra.",
   "GAME_STATUS_blocked": "🔒 bloqueado",
   "GAME_STATUS_cancelled": "🚫 cancelada",
   "GAME_STATUS_correct": "✅ correcto",

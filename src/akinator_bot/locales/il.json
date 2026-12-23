@@ -49,6 +49,7 @@
   "GAME_ENDED": "המשחק הזה הסתיים. השתמש ב-/play כדי להתחיל מחדש.",
   "GAME_ENDED_THANKS": "המשחק הסתיים. תודה ששיחקת!",
   "GAME_EXPIRED": "פג תוקף סשן המשחק הזה. התחל אחד חדש עם /play",
+  "GAME_IN_PROGRESS": "כבר יש לך משחק פעיל. סיימו אותו או שלחו /cancel כדי להתחיל חדש.",
   "GAME_STATUS_blocked": "🔒 חסום",
   "GAME_STATUS_cancelled": "🚫 בוטלה",
   "GAME_STATUS_correct": "✅נכון",

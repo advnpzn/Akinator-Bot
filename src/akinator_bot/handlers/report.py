@@ -6,9 +6,11 @@ import html
 import json
 import logging
 import time
+from contextlib import suppress
 
 from telegram import Update
 from telegram.constants import ParseMode
+from telegram.error import Forbidden
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot import strings
@@ -28,6 +30,15 @@ async def _ui_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
         return "en"
     row = await db(context).get_user(user.id)
     return row.ui_lang if row else "en"
+
+
+async def _refuse_banned(context: ContextTypes.DEFAULT_TYPE, user_id: int) -> bool:
+    row = await db(context).get_user(user_id)
+    if row is None or not row.is_banned:
+        return False
+    with suppress(Forbidden):  # They never opened the bot, or blocked it.
+        await context.bot.send_message(chat_id=user_id, text=t(row.ui_lang, "BANNED"))
+    return True
 
 
 async def _prompt_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -55,6 +66,8 @@ async def _prompt_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 async def cmd_report(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.effective_user:
         return
+    if await _refuse_banned(context, update.effective_user.id):
+        return
     args = context.args or []
     if args:
         if args[0].lower() == "cancel":
@@ -72,7 +85,7 @@ async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     if not query or not query.data or not user:
         return
     await query.answer()
-    if query.data != "report:new":
+    if query.data != "report:new" or await _refuse_banned(context, user.id):
         return
     lang = await _ui_lang(update, context)
     try:
@@ -89,7 +102,7 @@ async def submit_report_text(
 ) -> None:
     user = update.effective_user
     message = update.message
-    if not user or not message:
+    if not user or not message or await _refuse_banned(context, user.id):
         return
     row = await db(context).get_user(user.id)
     lang = row.ui_lang if row else "en"

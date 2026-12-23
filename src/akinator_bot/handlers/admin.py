@@ -123,6 +123,8 @@ def _target_label(target: str) -> str:
     if target.startswith("lang:"):
         code = target.split(":", 1)[1]
         return f"Language: {strings.AKI_LANG_CODE.get(code, code)}"
+    if target == "told":
+        return "Everyone who got the maintenance notice"
     if target == "personalized":
         return "Personalized"
     return target
@@ -420,7 +422,7 @@ async def _handle_target_callback(query, context: ContextTypes.DEFAULT_TYPE, dat
     else:
         return
     item["target"] = target
-    item["total"] = len(await db(context).list_user_ids(target))
+    item["total"] = await db(context).count_audience(target)
     await _edit_preview(query, item, token)
 
 
@@ -439,7 +441,7 @@ async def _handle_broadcast_callback(query, context: ContextTypes.DEFAULT_TYPE, 
             await query.edit_message_text(strings.BROADCAST_CANCELLED)
         return
     if item["kind"] == "maintenance":
-        await db(context).set_state("maintenance_announced", "1")
+        await db(context).announce_maintenance(item.get("target", "all"))
     if query.message:
         await query.edit_message_text(strings.BROADCAST_SENDING.format(total=item["total"]))
     schedule_broadcast(
@@ -465,15 +467,11 @@ def _parse_schedule_time(raw: str) -> datetime | None:
     match = _SCHEDULE_RELATIVE.match(text)
     if match:
         amount = int(match.group(1))
-        unit = match.group(2).lower()
-        if amount <= 0:
+        unit = {"m": "minutes", "h": "hours", "d": "days"}[match.group(2).lower()]
+        # Ten years is beyond any real plan and far below datetime's overflow.
+        if not 0 < amount <= 5_256_000 or timedelta(**{unit: amount}).days > 3650:
             return None
-        delta = {
-            "m": timedelta(minutes=amount),
-            "h": timedelta(hours=amount),
-            "d": timedelta(days=amount),
-        }[unit]
-        return datetime.now(UTC).replace(microsecond=0) + delta
+        return datetime.now(UTC).replace(microsecond=0) + timedelta(**{unit: amount})
     match = _SCHEDULE_ABSOLUTE.match(text)
     if match:
         try:
@@ -764,6 +762,7 @@ async def receive_report_reply(
         await update.message.reply_text("Report not found or already resolved.")
         return
     user_id = row.get("user_id")
+    delivered = False
     if user_id is not None:
         try:
             await context.bot.send_message(
@@ -773,11 +772,18 @@ async def receive_report_reply(
                 ),
                 parse_mode=ParseMode.HTML,
             )
+            delivered = True
         except Exception as exc:
             logger.warning(
                 "Could not deliver reply for report #%s: %s", report_id, type(exc).__name__
             )
-    await update.message.reply_text(f"Reply sent for report #{report_id} and report resolved.")
+    if delivered:
+        await update.message.reply_text(f"Reply sent for report #{report_id} and report resolved.")
+    else:
+        await update.message.reply_text(
+            f"Report #{report_id} is resolved, but the reply was not delivered. "
+            "The user may have blocked the bot."
+        )
 
 
 def _user_detail_text(user) -> str:
@@ -1182,7 +1188,7 @@ async def receive_admin_text(
         )
         return
     target = "all"
-    total = len(await db(context).list_user_ids(target))
+    total = await db(context).count_audience(target)
     parse_mode = detect_parse_mode(text)
     store = _pending_broadcasts(context)
     _prune_pending_broadcasts(store)

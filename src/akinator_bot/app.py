@@ -31,22 +31,26 @@ async def maintenance(app: Application) -> None:
     ticks = 0
     while True:
         if app.running:
-            await app.bot_data["controller"].cleanup()
-            await app.bot_data["db"].ping()
-            await run_scheduled_tasks(app, settings)
-            # No handler keeps user/chat state in PTB's process dictionaries.
-            for user_id in list(app.user_data):
-                app.drop_user_data(user_id)
-            for chat_id in list(app.chat_data):
-                app.drop_chat_data(chat_id)
-            if ticks % 120 == 0:
-                await app.bot_data["db"].prune(
-                    settings.event_retention_days, settings.game_retention_days
-                )
-            # A local health check: event loop + maintenance/database readiness.
-            # It deliberately does not imply upstream service availability.
-            settings.health_path.touch()
-            ticks += 1
+            try:
+                await app.bot_data["controller"].cleanup()
+                await app.bot_data["db"].ping()
+                await run_scheduled_tasks(app, settings)
+                # No handler keeps user/chat state in PTB's process dictionaries.
+                for user_id in list(app.user_data):
+                    app.drop_user_data(user_id)
+                for chat_id in list(app.chat_data):
+                    app.drop_chat_data(chat_id)
+                if ticks % 120 == 0:
+                    await app.bot_data["db"].prune(
+                        settings.event_retention_days, settings.game_retention_days
+                    )
+                # A local health check: event loop + maintenance/database readiness.
+                # It deliberately does not imply upstream service availability.
+                settings.health_path.touch()
+                ticks += 1
+            except Exception:
+                # Retry on the next tick. The stale health file reports the failure.
+                logger.exception("Maintenance tick failed")
         await asyncio.sleep(30)
 
 
@@ -76,14 +80,17 @@ async def _post_init(app: Application) -> None:
                 ]
             )
         app.bot_data["maintenance"] = asyncio.create_task(maintenance(app), name="maintenance")
-        if await app.bot_data["db"].get_state("maintenance_announced") == "1":
-            await app.bot_data["db"].set_state("maintenance_announced", "0")
+        database = app.bot_data["db"]
+        if await database.get_state("maintenance_announced") == "1":
+            await database.set_state("maintenance_announced", "0")
             schedule_broadcast(
                 app,
                 app.bot,
                 admin_id=0,
                 message=strings.BACK_ONLINE_MSG,
                 kind="back_online",
+                # A notice sent before this list existed went to everyone.
+                target="told" if await database.get_state("maintenance_told") else "all",
             )
         logger.info(
             "Bot online as @%s; max games=%s, upstream concurrency=%s",
@@ -200,6 +207,7 @@ def run() -> None:
             app.run_polling(
                 allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY, Update.INLINE_QUERY],
                 drop_pending_updates=False,
+                bootstrap_retries=5,
                 close_loop=False,
             )
         finally:

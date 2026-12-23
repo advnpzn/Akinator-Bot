@@ -49,6 +49,7 @@
   "GAME_ENDED": "Permainan ini telah berakhir. Gunakan /play untuk memulai lagi.",
   "GAME_ENDED_THANKS": "Permainan telah berakhir. Terima kasih sudah bermain!",
   "GAME_EXPIRED": "Sesi permainan ini telah berakhir. Mulai yang baru dengan /play",
+  "GAME_IN_PROGRESS": "Kamu masih punya permainan yang berjalan. Selesaikan dulu, atau kirim /cancel untuk memulai yang baru.",
   "GAME_STATUS_blocked": "🔒 diblokir",
   "GAME_STATUS_cancelled": "🚫 dibatalkan",
   "GAME_STATUS_correct": "✅ benar",

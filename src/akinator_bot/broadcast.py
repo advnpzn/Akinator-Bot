@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -16,7 +17,7 @@ from akinator_bot.db import Database
 logger = logging.getLogger(__name__)
 
 _HTML_TAG = re.compile(
-    r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|span|tg-spoiler)"
+    r"</?(?:b|strong|i|em|u|ins|s|strike|del|a|code|pre|blockquote|span|tg-spoiler|tg-emoji)"
     r"(?:\s[^>]*)?>",
     re.IGNORECASE,
 )
@@ -69,10 +70,18 @@ async def deliver_broadcast(
     kind: str = "broadcast",
     parse_mode: str | None = None,
     target: str = "all",
+    user_ids: list[int] | None = None,
+    text_for: Callable[[int], Awaitable[str | None]] | None = None,
 ) -> BroadcastResult:
-    if parse_mode is None:
+    """Send one message to an audience, or each user's own text from `text_for`.
+
+    Texts are built one at a time, right before they are sent. A user whose
+    text is None is skipped.
+    """
+    if parse_mode is None and text_for is None:
         parse_mode = detect_parse_mode(message)
-    user_ids = await database.list_user_ids(target)
+    if user_ids is None:
+        user_ids = await database.list_user_ids(target)
     total = len(user_ids)
     broadcast_id = await database.create_broadcast(admin_id, kind, message, total, target=target)
     sent = blocked = failed = 0
@@ -80,7 +89,14 @@ async def deliver_broadcast(
     try:
         for user_id in user_ids:
             try:
-                await _send_to_user(bot, user_id, message, parse_mode)
+                text, mode = message, parse_mode
+                if text_for is not None:
+                    text = await text_for(user_id)
+                    if text is None:
+                        total -= 1
+                        continue
+                    mode = detect_parse_mode(text)
+                await _send_to_user(bot, user_id, text, mode)
                 sent += 1
             except Forbidden:
                 blocked += 1
@@ -116,75 +132,6 @@ async def deliver_broadcast(
     )
     logger.info(
         "Broadcast #%s (%s) completed: total=%s sent=%s blocked=%s failed=%s",
-        broadcast_id,
-        kind,
-        total,
-        sent,
-        blocked,
-        failed,
-    )
-    return result
-
-
-async def deliver_personalized_broadcast(
-    bot: Any,
-    database: Database,
-    *,
-    admin_id: int,
-    messages: list[tuple[int, str]],
-    kind: str = "wrapped",
-    note: str = "",
-) -> BroadcastResult:
-    total = len(messages)
-    broadcast_id = await database.create_broadcast(
-        admin_id,
-        kind,
-        note or kind,
-        total,
-        target="personalized",
-    )
-    sent = blocked = failed = 0
-    status = "completed"
-    try:
-        for user_id, text in messages:
-            try:
-                parse_mode = detect_parse_mode(text)
-                await _send_to_user(bot, user_id, text, parse_mode)
-                sent += 1
-            except Forbidden:
-                blocked += 1
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                failed += 1
-                logger.warning(
-                    "Personalized broadcast #%s failed for user %s: %s",
-                    broadcast_id,
-                    user_id,
-                    type(exc).__name__,
-                )
-    except asyncio.CancelledError:
-        status = "interrupted"
-        raise
-    finally:
-        await database.finish_broadcast(
-            broadcast_id,
-            status,
-            total=total,
-            sent=sent,
-            blocked=blocked,
-            failed=failed,
-        )
-    result = BroadcastResult(
-        broadcast_id=broadcast_id,
-        total=total,
-        sent=sent,
-        blocked=blocked,
-        failed=failed,
-        status=status,
-    )
-    logger.info(
-        "Personalized broadcast #%s (%s) completed: total=%s sent=%s blocked=%s failed=%s",
         broadcast_id,
         kind,
         total,

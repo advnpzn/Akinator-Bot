@@ -49,6 +49,7 @@
   "GAME_ENDED": "Dit spel is afgelopen. Gebruik /play om opnieuw te beginnen.",
   "GAME_ENDED_THANKS": "Het spel is afgelopen. Bedankt voor het spelen!",
   "GAME_EXPIRED": "Deze spelsessie is verlopen. Start een nieuwe met /play",
+  "GAME_IN_PROGRESS": "Je hebt al een lopend spel. Maak het af of stuur /cancel om een nieuw spel te starten.",
   "GAME_STATUS_blocked": "🔒 geblokkeerd",
   "GAME_STATUS_cancelled": "🚫 geannuleerd",
   "GAME_STATUS_correct": "✅ klopt",

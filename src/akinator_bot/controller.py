@@ -6,6 +6,8 @@ import html
 import logging
 from contextlib import suppress
 
+from telegram.error import TelegramError
+
 from akinator_bot.db import Database
 from akinator_bot.game import GameService
 from akinator_bot.i18n import t
@@ -30,6 +32,7 @@ class GameController:
         await self.renderer.edit(
             bot, session, game_screen(session, self.renderer.settings.assets_dir)
         )
+        session.shown_revision = session.revision
 
     async def _close(self, session: GameSession, outcome: str) -> None:
         try:
@@ -88,6 +91,7 @@ class GameController:
                 await self._error(bot, session, exc)
                 return
             if session.phase == GamePhase.DONE:
+                await self.db.finish_game(session.session_id, self.outcome(session))
                 await self._complete(bot, session)
             else:
                 await self.render(bot, session)
@@ -104,7 +108,6 @@ class GameController:
     async def _complete(self, bot, session: GameSession) -> None:
         outcome = self.outcome(session)
         try:
-            await self.db.finish_game(session.session_id, outcome)
             await self.render(bot, session)
             if session.challenge_from and bot is not None:
                 await self._notify_challenge(bot, session, outcome)
@@ -163,7 +166,8 @@ class GameController:
             if revision != session.revision or session.phase != expected_phase:
                 # A previous action may have succeeded while its Telegram edit
                 # failed. Re-render its latest revision without sending again.
-                await self.render(bot, session)
+                if session.shown_revision != session.revision:
+                    await self.render(bot, session)
                 return False
             try:
                 if confirm:
@@ -199,15 +203,19 @@ class GameController:
                 return
             try:
                 await self.db.finish_game(session.session_id, "cancelled")
-                await self.renderer.edit(
-                    bot,
-                    session,
-                    Screen(
-                        t(session.ui_lang, "CANCEL_CAPTION"),
-                        self.renderer.settings.assets_dir / "aki_defeat.png",
-                        play_again_keyboard(session.ui_lang),
-                    ),
-                )
+                try:
+                    await self.renderer.edit(
+                        bot,
+                        session,
+                        Screen(
+                            t(session.ui_lang, "CANCEL_CAPTION"),
+                            self.renderer.settings.assets_dir / "aki_defeat.png",
+                            play_again_keyboard(session.ui_lang),
+                        ),
+                    )
+                except TelegramError as exc:
+                    # The player may have deleted the game message.
+                    logger.warning("Could not show cancellation: %s", type(exc).__name__)
             finally:
                 await self.sessions.remove(session.session_id, locked=True)
 

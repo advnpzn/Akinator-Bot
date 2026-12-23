@@ -49,6 +49,7 @@
   "GAME_ENDED": "यह खेल समाप्त हो गया। /play से फिर शुरू करें।",
   "GAME_ENDED_THANKS": "खेल समाप्त। खेलने के लिए धन्यवाद!",
   "GAME_EXPIRED": "यह खेल समाप्त हो गया। /play से नया शुरू करें",
+  "GAME_IN_PROGRESS": "आपका एक गेम पहले से चल रहा है। उसे पूरा करें या नया गेम शुरू करने के लिए /cancel भेजें।",
   "GAME_STATUS_blocked": "🔒 छिपा",
   "GAME_STATUS_cancelled": "🚫 रद्द",
   "GAME_STATUS_correct": "✅ सही",

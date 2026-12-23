@@ -49,6 +49,7 @@
   "GAME_ENDED": "Ta gra się zakończyła. Użyj /play, aby zacząć od nowa.",
   "GAME_ENDED_THANKS": "Gra się zakończyła. Dziękujemy za grę!",
   "GAME_EXPIRED": "Ta sesja gry wygasła. Rozpocznij nowy z /play",
+  "GAME_IN_PROGRESS": "Masz już rozpoczętą grę. Dokończ ją albo wyślij /cancel, aby zacząć nową.",
   "GAME_STATUS_blocked": "🔒 zablokowane",
   "GAME_STATUS_cancelled": "🚫 odwołane",
   "GAME_STATUS_correct": "✅ poprawne",

@@ -95,7 +95,7 @@ REPORT_ADMIN_NOTICE = (
 
 BROADCAST_PROMPT = (
     "Send the message to broadcast. Line breaks and Telegram HTML tags such as "
-    "&lt;b&gt;, &lt;i&gt;, &lt;code&gt; are supported.\nSend /admin to cancel."
+    "<b>, <i>, <code> are supported.\nSend /admin to cancel."
 )
 MAINTENANCE_PROMPT = (
     "Send the offline/maintenance notice. Line breaks and HTML tags are supported.\n"

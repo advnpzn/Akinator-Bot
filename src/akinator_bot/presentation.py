@@ -159,10 +159,15 @@ class Renderer:
         except httpx.HTTPError:
             return None
 
-    async def send_loading(self, bot, chat_id: int, lang: str = "en") -> Message:
+    async def send_loading(
+        self, bot, chat_id: int, lang: str = "en", *, message_thread_id: int | None = None
+    ) -> Message:
         path = self.settings.assets_dir / "aki_01.png"
         result = await bot.send_photo(
-            chat_id=chat_id, photo=self.photo(path), caption=t(lang, "STARTING_GAME")
+            chat_id=chat_id,
+            photo=self.photo(path),
+            caption=t(lang, "STARTING_GAME"),
+            message_thread_id=message_thread_id,
         )
         self.remember(path, result)
         return result

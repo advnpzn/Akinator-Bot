@@ -19,7 +19,7 @@ async def process_due_schedules(app) -> None:
     due = await database.due_scheduled_broadcasts(now_iso)
     for row in due:
         if row.get("kind") == "maintenance":
-            await database.set_state("maintenance_announced", "1")
+            await database.announce_maintenance(row.get("target", "all"))
         schedule_broadcast(
             app,
             app.bot,
