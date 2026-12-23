@@ -14,7 +14,7 @@ from telegram.error import Forbidden
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import db, display_name, settings, ui_lang
+from akinator_bot.handlers.common import db, display_name, settings, stop_spinner, ui_lang
 from akinator_bot.handlers.pending import clear_pending, set_pending
 from akinator_bot.i18n import t
 
@@ -76,7 +76,7 @@ async def report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     user = update.effective_user
     if not query or not query.data or not user:
         return
-    await query.answer()
+    await stop_spinner(query)
     if query.data != "report:new" or await _refuse_banned(context, user.id):
         return
     lang = await ui_lang(update, context)

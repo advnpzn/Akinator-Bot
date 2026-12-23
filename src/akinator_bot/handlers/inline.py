@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import uuid
-from contextlib import suppress
 
 from telegram import (
     InlineKeyboardButton,
@@ -14,11 +13,10 @@ from telegram import (
     LinkPreviewOptions,
     Update,
 )
-from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, InlineQueryHandler
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import challenge_code, db, ensure_user, ui_lang
+from akinator_bot.handlers.common import challenge_code, db, ensure_user, stop_spinner, ui_lang
 from akinator_bot.handlers.play import controller, old_button_callback
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
@@ -126,8 +124,7 @@ async def inline_start_callback(update: Update, context: ContextTypes.DEFAULT_TY
     except AdmissionError as exc:
         await query.answer(t(user.ui_lang, exc.key), show_alert=True)
         return
-    with suppress(TelegramError):  # A spinner that won't stop must not cost the game.
-        await query.answer()
+    await stop_spinner(query)
     await ctl.start(context.bot, session)
 
 

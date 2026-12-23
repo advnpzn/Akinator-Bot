@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import pytest
 from test_regressions import chat, running_game  # noqa: F401  (chat is a fixture)
 
+from akinator_bot.handlers.common import challenge_code
 from akinator_bot.keyboards import running_game_keyboard
 
 
@@ -72,6 +73,43 @@ async def test_a_late_tap_on_the_prompt_still_works(chat, choice):  # noqa: F811
         assert session.message_id == 50
     else:
         assert chat.app.bot_data["sessions"].active_count == 0
+
+
+@pytest.mark.parametrize("data", ["a:{sid}:0:0", "x:{sid}"])
+async def test_a_late_tap_on_the_board_still_counts(chat, data):  # noqa: F811
+    session = await running_game(chat)
+    session.aki = question()
+    controller = chat.app.bot_data["controller"]
+    controller.action, controller.cancel = AsyncMock(), AsyncMock()
+    chat.fail = {"answerCallbackQuery": (400, "Bad Request: query is too old")}
+    await chat.tap(data.format(sid=session.session_id), message=text_message(10))
+    used = controller.action if data.startswith("a") else controller.cancel
+    used.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("data", "endpoint"),
+    [
+        ("menu:home", "editMessageText"),
+        ("lead:all:g:correct_guess:0", "editMessageText"),
+        ("lang:de", "editMessageText"),
+        ("theme:a", "editMessageText"),
+        ("child:0", "editMessageText"),
+        ("report:new", "sendMessage"),
+    ],
+)
+async def test_a_late_tap_on_a_menu_still_opens_the_screen(chat, data, endpoint):  # noqa: F811
+    chat.fail = {"answerCallbackQuery": (400, "Bad Request: query is too old")}
+    await chat.tap(data, message=text_message())
+    assert chat.sent(endpoint)
+
+
+async def test_a_late_tap_on_a_challenge_still_starts_the_game(chat):  # noqa: F811
+    code = challenge_code(SimpleNamespace(application=chat.app), 777)
+    start = chat.app.bot_data["controller"].start = AsyncMock()
+    chat.fail = {"answerCallbackQuery": (400, "Bad Request: query is too old")}
+    await chat.tap(f"chp:{code}", message=text_message())
+    assert start.await_args.args[1].challenge_from == 777
 
 
 @pytest.mark.parametrize("choice", ["c", "x"])

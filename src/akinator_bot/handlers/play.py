@@ -12,6 +12,7 @@ from akinator_bot.handlers.common import (
     challenge_creator,
     ensure_user,
     sessions,
+    stop_spinner,
     topic_id,
     ui_lang,
 )
@@ -66,7 +67,7 @@ async def challenge_play_callback(update: Update, context: ContextTypes.DEFAULT_
         lang = await ui_lang(update, context)
         await query.answer(t(lang, "CHALLENGE_UNKNOWN"), show_alert=True)
         return
-    await query.answer()
+    await stop_spinner(query)
     await start_game_message(update, context, challenge_from=creator_id)
 
 
@@ -112,8 +113,7 @@ async def running_game_callback(update: Update, context: ContextTypes.DEFAULT_TY
     if session is None or session.user_id != update.effective_user.id or not is_prompt:
         await refuse_tap(update, context, session)
         return
-    with suppress(TelegramError):  # A late tap must still continue or cancel.
-        await query.answer()
+    await stop_spinner(query)
     if choice == "c":
         await controller(context).resume(
             context.bot, session, query.message.chat.id, topic_id(update)
@@ -156,7 +156,7 @@ async def action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     kind, _, revision, choice = query.data.split(":")
     # Stop the spinner before upstream calls; subsequent errors appear in the
     # shared game screen rather than trying to answer an expired callback.
-    await query.answer()
+    await stop_spinner(query)
     await controller(context).action(
         context.bot, session, int(revision), choice, confirm=kind == "w"
     )
@@ -169,7 +169,7 @@ async def cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     session = await owned_session(update, context)
     if session is None:
         return
-    await query.answer()
+    await stop_spinner(query)
     await controller(context).cancel(context.bot, session)
 
 

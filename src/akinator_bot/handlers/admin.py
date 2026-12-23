@@ -17,7 +17,7 @@ from telegram.ext import Application, CallbackQueryHandler, CommandHandler, Cont
 
 from akinator_bot import __version__, strings
 from akinator_bot.broadcast import detect_parse_mode, schedule_broadcast
-from akinator_bot.handlers.common import db, sessions, settings
+from akinator_bot.handlers.common import db, sessions, settings, stop_spinner
 from akinator_bot.handlers.pending import set_pending
 from akinator_bot.wrapped import (
     build_wrapped_message,
@@ -222,7 +222,7 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if not _is_admin(update, context):
         await query.answer("Nope.", show_alert=True)
         return
-    await query.answer()
+    await stop_spinner(query)
     data = query.data
     user = update.effective_user
     if user is None:

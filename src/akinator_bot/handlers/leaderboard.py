@@ -9,7 +9,7 @@ from telegram import Message, Update
 from telegram.constants import ChatType, ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot.handlers.common import db, ensure_user
+from akinator_bot.handlers.common import db, ensure_user, stop_spinner
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import leaderboard_keyboard, leaderboard_page_keyboard
 
@@ -103,7 +103,7 @@ async def lead_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     query = update.callback_query
     if not query or not query.data:
         return
-    await query.answer()
+    await stop_spinner(query)
     parts = query.data.split(":")
     if len(parts) == 3:
         period, scope, category, page_raw = "all", "g", parts[1], parts[2]

@@ -10,7 +10,7 @@ from telegram.constants import ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import db, ensure_user
+from akinator_bot.handlers.common import db, ensure_user, stop_spinner
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import (
     back_keyboard,
@@ -100,7 +100,7 @@ async def set_language(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     theme = normalize_theme(user_row.aki_theme, lang)
     if theme != user_row.aki_theme:
         await db(context).set_theme(update.effective_user.id, theme)
-    await query.answer(f"{strings.AKI_LANG_CODE[lang]}")
+    await stop_spinner(query, strings.AKI_LANG_CODE[lang])
     if query.message:
         await query.edit_message_text(
             t(lang, "UI_LANG_SET", lang=html.escape(strings.AKI_LANG_CODE[lang])),
@@ -138,7 +138,7 @@ async def set_theme(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await query.answer(t(user_row.ui_lang, "UNKNOWN_THEME"), show_alert=True)
         return
     await db(context).set_theme(update.effective_user.id, code)
-    await query.answer(f"{theme_label(code)}")
+    await stop_spinner(query, theme_label(code))
     if query.message:
         await query.edit_message_text(
             t(user_row.ui_lang, "THEME_SET", theme=theme_label(code)),
@@ -172,7 +172,7 @@ async def set_childmode(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     user_row = await ensure_user(update, context)
     await db(context).set_child_mode(update.effective_user.id, enabled)
     status = "enabled" if enabled else "disabled"
-    await query.answer(status)
+    await stop_spinner(query, status)
     if query.message:
         await query.edit_message_text(
             t(user_row.ui_lang, "CHILD_SET", status=status),

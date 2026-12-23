@@ -15,6 +15,7 @@ from akinator_bot.handlers.common import (
     db,
     display_name,
     ensure_user,
+    stop_spinner,
 )
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import challenge_keyboard, start_keyboard
@@ -108,7 +109,7 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         # Inline games have no chat to reply in, so continue in the bot's own chat.
         await query.answer(url=f"https://t.me/{context.bot.username}?start={action}")
         return
-    await query.answer()
+    await stop_spinner(query)
     if not update.effective_user:
         return
     user_row = await ensure_user(update, context)
