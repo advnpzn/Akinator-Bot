@@ -16,13 +16,12 @@ from telegram import (
 from telegram.ext import Application, CallbackQueryHandler, ContextTypes, InlineQueryHandler
 
 from akinator_bot import strings
-from akinator_bot.handlers.common import ensure_user, sessions
-from akinator_bot.handlers.play import controller
+from akinator_bot.handlers.common import challenge_code, db, ensure_user, stop_spinner, ui_lang
+from akinator_bot.handlers.play import controller, old_button_callback
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import inline_start_keyboard
-from akinator_bot.presentation import Screen, escaped
-from akinator_bot.sessions import CapacityError, GamePhase
-from akinator_bot.themes import normalize_theme
+from akinator_bot.presentation import escaped
+from akinator_bot.sessions import AdmissionError
 
 
 async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -34,7 +33,8 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     lang = user.ui_lang
     if query.query.strip().lower().startswith("result"):
         bot_username = context.bot.username or "bot"
-        challenge_url = f"https://t.me/{bot_username}?start=challenge_{owner.id}"
+        code = challenge_code(context, owner.id)
+        challenge_url = f"https://t.me/{bot_username}?start=challenge_{code}"
         play_url = f"https://t.me/{bot_username}?start=play"
         text = t(
             lang,
@@ -45,6 +45,13 @@ async def inline_query(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             current_streak=user.current_streak,
             longest_streak=user.longest_streak,
         )
+        last_game = await db(context).get_last_finished_game(owner.id)
+        if last_game and last_game["guess"]:
+            text = (
+                t(lang, "AKI_GUESSED", name=escaped(last_game["guess"], 200))
+                + f" ({t(lang, 'LEAD_TITLE_total_questions')}: {last_game['questions']})\n\n"
+                + text
+            )
         await query.answer(
             [
                 InlineQueryResultArticle(
@@ -99,63 +106,30 @@ async def inline_start_callback(update: Update, context: ContextTypes.DEFAULT_TY
     query = update.callback_query
     if not query or not query.data or not update.effective_user or not query.inline_message_id:
         return
-    parts = query.data.split(":")
-    if len(parts) != 3:
-        await query.answer("Invalid button.")
-        return
-    try:
-        owner_id = int(parts[2])
-    except ValueError:
-        await query.answer("Invalid button.")
-        return
-    if owner_id != update.effective_user.id:
-        await query.answer("Only the player who shared this game can start it.", show_alert=True)
-        return
-    ctl = controller(context)
-    await ctl.cleanup()
-    current = sessions(context).get_user_session(owner_id)
-    if current:
-        await query.answer("Finish or cancel your current game first.", show_alert=True)
-        return
-    # Only the stateless invitation creates a game. Old bound session IDs must
-    # never resurrect expired games.
-    if parts[1] != "pending":
-        await query.answer("This invitation expired. Share a new game.", show_alert=True)
+    _, state, owner_id = query.data.split(":")
+    if int(owner_id) != update.effective_user.id:
+        lang = await ui_lang(update, context)
+        text = t(lang, "NOT_YOUR_GAME", bot=context.bot.username)
+        await query.answer(text, show_alert=True)
         return
     user = await ensure_user(update, context)
-    if user.is_banned:
-        await query.answer(t(user.ui_lang, "BANNED"), show_alert=True)
+    # Only the stateless invitation creates a game. Old bound session IDs must
+    # never resurrect expired games.
+    if state != "pending":
+        await query.answer(t(user.ui_lang, "INVITE_USED"), show_alert=True)
         return
+    ctl = controller(context)
     try:
-        session = await sessions(context).create(
-            owner_id,
-            language=user.aki_lang,
-            child_mode=user.child_mode,
-            theme=normalize_theme(user.aki_theme, user.aki_lang),
-            ui_lang=user.ui_lang,
-            inline_message_id=query.inline_message_id,
-            phase=GamePhase.PENDING,
-        )
-    except CapacityError as exc:
-        await query.answer(str(exc), show_alert=True)
+        session = await ctl.admit(user, inline_message_id=query.inline_message_id)
+    except AdmissionError as exc:
+        await query.answer(t(user.ui_lang, exc.key), show_alert=True)
         return
-    try:
-        if not await ctl.db.claim_inline(query.inline_message_id):
-            await sessions(context).remove(session.session_id)
-            await query.answer(
-                "This invitation was already used. Share a new game.", show_alert=True
-            )
-            return
-        await query.answer()
-        # Bind before upstream work. The old invitation button is removed.
-        await ctl.renderer.edit(context.bot, session, Screen(t(user.ui_lang, "STARTING_GAME")))
-        await ctl.start(context.bot, session)
-    except BaseException:
-        await sessions(context).remove(session.session_id)
-        await ctl.db.finish_game(session.session_id, "failed")
-        raise
+    await stop_spinner(query)
+    await ctl.start(context.bot, session)
 
 
 def register(app: Application) -> None:
     app.add_handler(InlineQueryHandler(inline_query))
-    app.add_handler(CallbackQueryHandler(inline_start_callback, pattern=r"^is:"))
+    app.add_handler(CallbackQueryHandler(inline_start_callback, pattern=r"^is:\w+:[0-9]+$"))
+    # Last, so it gets only what no game handler accepted.
+    app.add_handler(CallbackQueryHandler(old_button_callback, pattern=r"^(a|w|is):"))

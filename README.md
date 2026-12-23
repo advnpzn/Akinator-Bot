@@ -98,6 +98,13 @@ See [.env.example](.env.example) for every operational setting.
 - `REGISTER_COMMANDS`: set true to register/update the Telegram command menu on
   startup (`setMyCommands`). Leaving it on keeps new commands in sync. The menu
   only lists user commands; admin-only commands remain private.
+- `BUTTON_COLORS`: set true for coloured buttons, such as a green Yes, a red No and a blue Play.
+  Off by default. Telegram apps from before February 2026 show the normal buttons.
+- `EMOJI`: set true for premium emoji in messages and buttons. Off by default.
+  Telegram requires the bot owner to have Telegram Premium. Where a message can't
+  show premium emoji, users see the normal ones. If Telegram refuses them three times
+  in a row, the bot stays with the normal ones until the next restart. Inline games
+  always keep the normal ones.
 - `EVENT_RETENTION_DAYS`: trims ended-game records and events, retaining user totals.
 
 Turn on inline mode in BotFather with `/setinline`. Inline feedback is not needed:
@@ -154,13 +161,17 @@ docker build --secret id=build_ca,src=/path/to/trusted-ca-bundle.pem -t akinator
 - `/leaderboard` has **Today**, **Week** (current calendar week, UTC), and
   **All time** views. Daily/weekly tabs count only games started/finished in that
   period. Group chats also get a **This chat / Global** scope toggle.
-- `/history` lists recent games with result, question count, and timestamp.
+- `/play` during a live game offers **Continue**, which moves the game to a new
+  message, or **Cancel**. Every menu screen has a **Back** button.
+- `/history` lists recent games with the guessed name or result, question count,
+  and timestamp. Games played before names were stored show only the result.
 - Daily play streaks are tracked per user (same UTC day keeps the streak,
   yesterday extends it, a gap resets it) and shown in `/me` and leaderboards.
-- Finished games include **Share result**, which opens an inline card with your
-  stats, a **Challenge me** deep link, and a play button. Challenge links show a
-  banner comparing the target's last game; accepting plays a tagged challenge
-  and DMs both players the result afterward.
+- Finished games include **Share result**, which opens an inline card with who
+  Akinator guessed in your last game, your stats, a **Challenge me** deep link,
+  and a play button. Challenge links show a banner comparing the target's last
+  game; accepting plays a tagged challenge and DMs both players the result
+  afterward.
 - `/language` (alias `/lang`) is the single language setting: it applies to
   both Akinator questions and the bot interface. There is no separate UI
   language field or command. The bot loads static key/value catalogs from

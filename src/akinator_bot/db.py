@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS events (
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts DESC);
 CREATE INDEX IF NOT EXISTS idx_events_type ON events(event_type, ts DESC);
 CREATE INDEX IF NOT EXISTS idx_users_recent ON users(last_seen_at DESC, user_id);
+CREATE INDEX IF NOT EXISTS idx_users_first_seen ON users(first_seen_at);
 CREATE TABLE IF NOT EXISTS games (
     session_id TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(user_id),
@@ -81,6 +83,7 @@ CREATE TABLE IF NOT EXISTS games (
     aki_lang TEXT,
     aki_theme TEXT,
     child_mode INTEGER,
+    guess TEXT,
     started_at TEXT NOT NULL,
     finished_at TEXT
 );
@@ -187,6 +190,11 @@ def _period_bounds(period: str, now: datetime | None = None) -> tuple[str | None
     return None, None
 
 
+def _streak_cutoff() -> str:
+    """Oldest last-played day (UTC) that still keeps a streak alive."""
+    return (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+
+
 @dataclass(slots=True)
 class UserRow:
     user_id: int
@@ -227,6 +235,9 @@ class UserRow:
     @classmethod
     def from_row(cls, row: aiosqlite.Row) -> UserRow:
         keys = row.keys()
+        last_played_day = row["last_played_day"] if "last_played_day" in keys else None
+        # The stored streak is only rewritten by the next game, so a gap ends it here.
+        streak_alive = bool(last_played_day and last_played_day >= _streak_cutoff())
         return cls(
             user_id=row["user_id"],
             first_name=row["first_name"],
@@ -241,9 +252,9 @@ class UserRow:
             wrong_guess=row["wrong_guess"] or 0,
             unfinished_guess=row["unfinished_guess"] or 0,
             total_questions=row["total_questions"] or 0,
-            current_streak=(row["current_streak"] if "current_streak" in keys else 0) or 0,
+            current_streak=(row["current_streak"] or 0) if streak_alive else 0,
             longest_streak=(row["longest_streak"] if "longest_streak" in keys else 0) or 0,
-            last_played_day=row["last_played_day"] if "last_played_day" in keys else None,
+            last_played_day=last_played_day,
             ui_lang=(row["ui_lang"] if "ui_lang" in keys else None) or "en",
             is_banned=bool(row["is_banned"]) if "is_banned" in keys else False,
             first_seen_at=row["first_seen_at"],
@@ -288,14 +299,19 @@ class Database:
             self._owner = task
             try:
                 yield
+            except BaseException:
+                # An open transaction left here would break the next write.
+                if self._db is not None and self._db.in_transaction:
+                    await self._db.rollback()
+                raise
             finally:
                 self._owner = None
 
     @asynccontextmanager
     async def transaction(self):
         async with self.guard():
-            await self.conn.execute("BEGIN IMMEDIATE")
             try:
+                await self.conn.execute("BEGIN IMMEDIATE")
                 yield
                 await self.conn.commit()
             except BaseException:
@@ -349,6 +365,7 @@ class Database:
         await self._ensure_column("games", "aki_lang", "TEXT")
         await self._ensure_column("games", "aki_theme", "TEXT")
         await self._ensure_column("games", "child_mode", "INTEGER")
+        await self._ensure_column("games", "guess", "TEXT")
         await self._ensure_column("reports", "admin_reply", "TEXT")
         await self._ensure_column("reports", "replied_at", "TEXT")
         await self._ensure_column("broadcasts", "target", "TEXT NOT NULL DEFAULT 'all'")
@@ -357,6 +374,9 @@ class Database:
         )
         await self._db.execute(
             "CREATE INDEX IF NOT EXISTS idx_games_chat_started ON games(chat_id, started_at DESC)"
+        )
+        await self._db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_users_streak ON users(current_streak DESC)"
         )
         await self._backfill_user_daily()
         await self._sync_ui_lang_to_aki()
@@ -458,8 +478,8 @@ class Database:
             """
             INSERT INTO users (
                 user_id, first_name, last_name, username, language_code,
-                aki_lang, aki_theme, child_mode, first_seen_at, last_seen_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                aki_lang, ui_lang, aki_theme, child_mode, first_seen_at, last_seen_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 first_name = excluded.first_name,
                 last_name = excluded.last_name,
@@ -474,6 +494,7 @@ class Database:
                 username,
                 language_code,
                 default_aki_lang,
+                default_aki_lang,
                 default_theme,
                 1 if default_child_mode else 0,
                 now,
@@ -487,6 +508,8 @@ class Database:
 
     @serialized
     async def get_user(self, user_id: int) -> UserRow | None:
+        if not 0 < user_id < 2**63:  # IDs typed into a link can exceed SQLite's integer.
+            return None
         async with self.conn.execute("SELECT * FROM users WHERE user_id = ?", (user_id,)) as cur:
             row = await cur.fetchone()
         return UserRow.from_row(row) if row else None
@@ -625,33 +648,42 @@ class Database:
             rows = await cur.fetchall()
         return [UserRow.from_row(r) for r in rows]
 
-    @serialized
-    async def list_user_ids(self, target: str = "all") -> list[int]:
+    @staticmethod
+    def _audience(target: str) -> tuple[str, tuple[Any, ...]]:
         if target == "all":
-            sql = "SELECT user_id FROM users ORDER BY user_id"
-            params: tuple[Any, ...] = ()
-        elif target.startswith("active:"):
+            return "", ()
+        if target == "told":
+            return (
+                "WHERE user_id IN (SELECT value FROM json_each("
+                "(SELECT value FROM service_state WHERE key='maintenance_told')))",
+                (),
+            )
+        kind, _, value = target.partition(":")
+        if kind == "active":
             try:
-                days = max(1, min(365, int(target.split(":", 1)[1])))
+                days = max(1, min(365, int(value)))
             except ValueError:
                 days = 7
             cutoff = (datetime.now(UTC) - timedelta(days=days)).replace(microsecond=0).isoformat()
-            sql = "SELECT user_id FROM users WHERE last_seen_at >= ? ORDER BY user_id"
-            params = (cutoff,)
-        elif target.startswith("lang:"):
-            lang = target.split(":", 1)[1]
-            sql = "SELECT user_id FROM users WHERE aki_lang = ? ORDER BY user_id"
-            params = (lang,)
-        else:
-            sql = "SELECT user_id FROM users ORDER BY user_id"
-            params = ()
-        async with self.conn.execute(sql, params) as cur:
+            return "WHERE last_seen_at >= ?", (cutoff,)
+        if kind == "lang":
+            return "WHERE aki_lang = ?", (value,)
+        raise ValueError(f"Unknown broadcast audience: {target}")
+
+    @serialized
+    async def list_user_ids(self, target: str = "all") -> list[int]:
+        where, params = self._audience(target)
+        async with self.conn.execute(
+            f"SELECT user_id FROM users {where} ORDER BY user_id", params
+        ) as cur:
             rows = await cur.fetchall()
         return [int(r["user_id"]) for r in rows]
 
     @serialized
-    async def list_user_ids_for_target(self, target: str) -> list[int]:
-        return await self.list_user_ids(target)
+    async def count_audience(self, target: str = "all") -> int:
+        where, params = self._audience(target)
+        async with self.conn.execute(f"SELECT COUNT(*) FROM users {where}", params) as cur:
+            return int((await cur.fetchone())[0])
 
     @serialized
     async def add_report(
@@ -865,6 +897,18 @@ class Database:
         )
         await self.conn.commit()
 
+    @serialized
+    async def announce_maintenance(self, target: str) -> None:
+        """Remember who is told, so the same people hear that the bot is back.
+
+        The IDs are kept, because an audience such as "active" changes over time.
+        """
+        told = set(await self.list_user_ids(target))
+        if await self.get_state("maintenance_announced") == "1":
+            told.update(await self.list_user_ids("told"))
+        await self.set_state("maintenance_told", json.dumps(sorted(told)))
+        await self.set_state("maintenance_announced", "1")
+
     _USER_DAILY_COLUMNS = frozenset(
         {
             "started",
@@ -1063,11 +1107,12 @@ class Database:
                    correct_guess, wrong_guess, total_guess, total_questions,
                    current_streak AS score
             FROM users
-            WHERE current_streak > 0
+            WHERE current_streak > 0 AND last_played_day >= ? AND is_banned = 0
+              AND (? IS NULL OR user_id IN (SELECT user_id FROM games WHERE chat_id = ?))
             ORDER BY current_streak DESC, correct_guess DESC, total_guess DESC, user_id
             LIMIT ? OFFSET ?
             """
-            params: tuple[Any, ...] = (limit, offset)
+            params: tuple[Any, ...] = (_streak_cutoff(), chat_id, chat_id, limit, offset)
         elif period == "all" and chat_id is None:
             if category == "win_rate":
                 sql = """
@@ -1079,7 +1124,7 @@ class Database:
                          ELSE 0
                        END AS score
                 FROM users
-                WHERE (correct_guess + wrong_guess) >= ?
+                WHERE (correct_guess + wrong_guess) >= ? AND is_banned = 0
                 ORDER BY score DESC, correct_guess DESC, total_guess DESC, user_id
                 LIMIT ? OFFSET ?
                 """
@@ -1091,17 +1136,26 @@ class Database:
                        correct_guess, wrong_guess, total_guess, total_questions,
                        {col} AS score
                 FROM users
-                WHERE {col} > 0
+                WHERE {col} > 0 AND is_banned = 0
                 ORDER BY {col} DESC, correct_guess DESC, user_id
                 LIMIT ? OFFSET ?
                 """
                 params = (limit, offset)
         else:
             start, end = _period_bounds(period)
-            agg_sql = """
-            SELECT s.user_id, u.first_name, u.last_name, u.username,
-                   s.correct_guess, s.wrong_guess, s.total_guess, s.total_questions
-            FROM (
+            base_params: list[Any]
+            if chat_id is None:
+                # Daily totals are already kept per user; reading every game
+                # here would hold the only connection for all players.
+                scores = """
+                SELECT user_id, SUM(started) AS total_guess, SUM(correct) AS correct_guess,
+                       SUM(wrong) AS wrong_guess, SUM(questions) AS total_questions
+                FROM user_daily_stats WHERE day >= ? AND day < ?
+                GROUP BY user_id
+                """
+                base_params = [start[:10], end[:10]]
+            else:
+                scores = """
                 SELECT g.user_id,
                     SUM(CASE WHEN ? IS NULL OR (g.started_at >= ? AND g.started_at < ?)
                         THEN 1 ELSE 0 END) AS total_guess,
@@ -1113,27 +1167,15 @@ class Database:
                         THEN 1 ELSE 0 END) AS wrong_guess,
                     SUM(CASE WHEN ? IS NULL OR (g.started_at >= ? AND g.started_at < ?)
                         THEN g.questions ELSE 0 END) AS total_questions
-                FROM games g
-                WHERE (? IS NULL OR g.chat_id = ?)
+                FROM games g WHERE g.chat_id = ?
                 GROUP BY g.user_id
-            ) s JOIN users u ON u.user_id = s.user_id
+                """
+                base_params = [start, start, end] * 4 + [chat_id]
+            agg_sql = f"""
+            SELECT s.user_id, u.first_name, u.last_name, u.username,
+                   s.correct_guess, s.wrong_guess, s.total_guess, s.total_questions
+            FROM ({scores}) s JOIN users u ON u.user_id = s.user_id AND u.is_banned = 0
             """
-            base_params: list[Any] = [
-                start,
-                start,
-                end,
-                start,
-                start,
-                end,
-                start,
-                start,
-                end,
-                start,
-                start,
-                end,
-                chat_id,
-                chat_id,
-            ]
             if category == "win_rate":
                 sql = (
                     agg_sql
@@ -1251,13 +1293,20 @@ class Database:
 
     @serialized
     async def record_action(
-        self, sid: str, revision: int, delta: int, status: str, outcome: str | None = None
+        self,
+        sid: str,
+        revision: int,
+        delta: int,
+        status: str,
+        outcome: str | None = None,
+        *,
+        guess: str | None = None,
     ) -> bool:
         async with self.transaction():
             cursor = await self.conn.execute(
-                "UPDATE games SET revision=revision+1, questions=MAX(0,questions+?), status=? "
-                "WHERE session_id=? AND revision=? AND finished_at IS NULL",
-                (delta, status, sid, revision),
+                "UPDATE games SET revision=revision+1, questions=MAX(0,questions+?), status=?, "
+                "guess=? WHERE session_id=? AND revision=? AND finished_at IS NULL",
+                (delta, status, guess, sid, revision),
             )
             if not cursor.rowcount:
                 return False
@@ -1331,7 +1380,7 @@ class Database:
     @serialized
     async def list_user_games(self, user_id: int, limit: int = 8) -> list[dict[str, Any]]:
         async with self.conn.execute(
-            "SELECT session_id, status, questions, started_at, finished_at, chat_id "
+            "SELECT session_id, status, questions, guess, started_at, finished_at, chat_id "
             "FROM games WHERE user_id = ? ORDER BY started_at DESC LIMIT ?",
             (user_id, limit),
         ) as cur:
@@ -1341,7 +1390,7 @@ class Database:
     @serialized
     async def get_last_finished_game(self, user_id: int) -> dict[str, Any] | None:
         async with self.conn.execute(
-            "SELECT session_id, status, questions, started_at, finished_at "
+            "SELECT session_id, status, questions, guess, started_at, finished_at "
             "FROM games WHERE user_id = ? AND status IN ('correct', 'wrong') "
             "ORDER BY finished_at DESC LIMIT 1",
             (user_id,),
@@ -1352,19 +1401,9 @@ class Database:
     @serialized
     async def period_stats(self, start: str, end: str) -> dict[str, int]:
         async with self.conn.execute(
-            """
-            SELECT
-                COALESCE(SUM(CASE WHEN started_at >= ? AND started_at < ? THEN 1 ELSE 0 END), 0)
-                    AS starts,
-                COALESCE(SUM(CASE WHEN status='correct'
-                    AND finished_at >= ? AND finished_at < ? THEN 1 ELSE 0 END), 0) AS wins,
-                COALESCE(SUM(CASE WHEN status='wrong'
-                    AND finished_at >= ? AND finished_at < ? THEN 1 ELSE 0 END), 0) AS losses,
-                COALESCE(SUM(CASE WHEN started_at >= ? AND started_at < ?
-                    THEN questions ELSE 0 END), 0) AS questions
-            FROM games
-            """,
-            (start, end, start, end, start, end, start, end),
+            "SELECT SUM(started) AS starts, SUM(correct) AS wins, SUM(wrong) AS losses, "
+            "SUM(questions) AS questions FROM user_daily_stats WHERE day >= ? AND day < ?",
+            (start[:10], end[:10]),
         ) as cur:
             row = await cur.fetchone()
         return {

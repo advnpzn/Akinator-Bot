@@ -2,13 +2,23 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
+
 from telegram import Update
+from telegram.error import TelegramError
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot.handlers.common import db, ensure_user, sessions
+from akinator_bot.handlers.common import (
+    challenge_creator,
+    ensure_user,
+    sessions,
+    stop_spinner,
+    topic_id,
+    ui_lang,
+)
 from akinator_bot.i18n import t
-from akinator_bot.sessions import CapacityError, GamePhase
-from akinator_bot.themes import normalize_theme
+from akinator_bot.keyboards import play_again_keyboard, running_game_keyboard
+from akinator_bot.sessions import ActiveGameError, AdmissionError, GameSession
 
 
 def controller(context):
@@ -24,42 +34,20 @@ async def start_game_message(
     if not update.effective_chat or not update.effective_user:
         return
     user = await ensure_user(update, context)
-    if user.is_banned:
-        await context.bot.send_message(
-            chat_id=update.effective_chat.id, text=t(user.ui_lang, "BANNED")
-        )
-        return
+    place = {"chat_id": update.effective_chat.id, "message_thread_id": topic_id(update)}
     ctl = controller(context)
-    # Retire expired entries before deciding admission; never evict live games.
-    await ctl.cleanup()
     try:
-        session = await sessions(context).create(
-            user.user_id,
-            language=user.aki_lang,
-            child_mode=user.child_mode,
-            theme=normalize_theme(user.aki_theme, user.aki_lang),
-            ui_lang=user.ui_lang,
-            challenge_from=challenge_from,
-            chat_id=update.effective_chat.id,
-            phase=GamePhase.STARTING,
-        )
-    except CapacityError:
+        session = await ctl.admit(user, **place, challenge_from=challenge_from)
+    except AdmissionError as exc:
+        running = sessions(context).get_user_session(user.user_id)
+        offer = running if isinstance(exc, ActiveGameError) else None
         await context.bot.send_message(
-            chat_id=update.effective_chat.id, text=t(user.ui_lang, "ERR_UPSTREAM_BUSY")
+            **place,
+            text=t(user.ui_lang, exc.key),
+            reply_markup=offer and running_game_keyboard(offer.session_id, user.ui_lang),
         )
         return
-    try:
-        message = await ctl.renderer.send_loading(
-            context.bot, update.effective_chat.id, user.ui_lang
-        )
-        session.message_id = message.message_id
-        await ctl.start(context.bot, session)
-    except BaseException:
-        # Sending/rendering may fail even when starting the remote game worked.
-        # Retire it rather than leave an unreachable live client behind.
-        await sessions(context).remove(session.session_id)
-        await db(context).finish_game(session.session_id, "failed")
-        raise
+    await ctl.start(context.bot, session)
 
 
 async def start_game_from_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -74,75 +62,103 @@ async def challenge_play_callback(update: Update, context: ContextTypes.DEFAULT_
     query = update.callback_query
     if not query or not query.data or not update.effective_user:
         return
-    parts = query.data.split(":")
-    if len(parts) != 2:
-        await query.answer("Invalid button.", show_alert=True)
+    creator_id = challenge_creator(context, query.data.removeprefix("chp:"))
+    if creator_id is None:
+        lang = await ui_lang(update, context)
+        await query.answer(t(lang, "CHALLENGE_UNKNOWN"), show_alert=True)
         return
-    try:
-        creator_id = int(parts[1])
-    except ValueError:
-        await query.answer("Invalid button.", show_alert=True)
-        return
-    await query.answer()
+    await stop_spinner(query)
     await start_game_message(update, context, challenge_from=creator_id)
 
 
 async def cmd_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.effective_user or not update.message:
         return
-    row = await db(context).get_user(update.effective_user.id)
-    lang = row.ui_lang if row else "en"
+    lang = await ui_lang(update, context)
     session = sessions(context).get_user_session(update.effective_user.id)
     if session is None:
         await update.message.reply_text(t(lang, "GAME_EXPIRED"))
         return
     await controller(context).cancel(context.bot, session)
-    await update.message.reply_text("Game cancelled.")
+    await update.message.reply_text(t(lang, "CANCEL_CAPTION"))
 
 
-def owned_session(update: Update, context):
+async def refuse_tap(update: Update, context, session: GameSession | None) -> None:
+    """Say whether the tapped game is over or belongs to somebody else."""
+    lang = await ui_lang(update, context)
+    if session is not None and session.user_id != update.effective_user.id:
+        text = t(lang, "NOT_YOUR_GAME", bot=context.bot.username)
+    else:
+        text = t(lang, "GAME_EXPIRED")
+    await update.callback_query.answer(text, show_alert=True)
+
+
+async def old_button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Game buttons from earlier versions, whose data nothing else reads."""
+    await refuse_tap(update, context, None)
+
+
+async def running_game_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Continue or cancel, from the message /play sends during a live game."""
     query = update.callback_query
-    if not query or not query.data or not update.effective_user:
-        return None
-    parts = query.data.split(":")
-    session = sessions(context).get(parts[1]) if len(parts) > 1 else None
-    if session is None or session.user_id != update.effective_user.id:
-        return None
-    # A copied button must never redirect a game to another message.
-    if session.is_inline:
-        if query.inline_message_id != session.inline_message_id:
-            return None
-    elif not query.message or (query.message.chat_id, query.message.message_id) != (
-        session.chat_id,
-        session.message_id,
-    ):
-        return None
-    return session
+    if not query or not query.data or not query.message or not update.effective_user:
+        return
+    _, choice, session_id = query.data.split(":")
+    session = sessions(context).get(session_id)
+    # Forged button data could name any message; act only on the prompt itself.
+    markup = getattr(query.message, "reply_markup", None)
+    is_prompt = markup is not None and any(
+        button.callback_data == query.data for row in markup.inline_keyboard for button in row
+    )
+    if session is None or session.user_id != update.effective_user.id or not is_prompt:
+        await refuse_tap(update, context, session)
+        return
+    await stop_spinner(query)
+    if choice == "c":
+        await controller(context).resume(
+            context.bot, session, query.message.chat.id, topic_id(update)
+        )
+        with suppress(TelegramError):
+            await query.delete_message()
+        return
+    await controller(context).cancel(context.bot, session)
+    await query.edit_message_text(
+        t(session.ui_lang, "CANCEL_CAPTION"), reply_markup=play_again_keyboard(session.ui_lang)
+    )
+
+
+async def owned_session(update: Update, context) -> GameSession | None:
+    """The tapped game if this is its player and its board; otherwise tell them why not."""
+    query = update.callback_query
+    session = sessions(context).get(query.data.split(":")[1])
+    if session is not None and session.user_id == update.effective_user.id:
+        # A copied button must never redirect a game to another message.
+        if session.is_inline:
+            on_board = query.inline_message_id == session.inline_message_id
+        else:
+            on_board = query.message is not None and (
+                (query.message.chat_id, query.message.message_id)
+                == (session.chat_id, session.message_id)
+            )
+        if on_board:
+            return session
+    await refuse_tap(update, context, session)
+    return None
 
 
 async def action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     if not query or not query.data:
         return
-    parts = query.data.split(":")
-    session = owned_session(update, context)
-    if session is None or len(parts) != 4:
-        await query.answer("This game expired or belongs to another player.", show_alert=True)
+    session = await owned_session(update, context)
+    if session is None:
         return
-    try:
-        revision = int(parts[2])
-    except ValueError:
-        await query.answer("Invalid button.", show_alert=True)
-        return
-    allowed = {"y", "n"} if parts[0] == "w" else {"0", "1", "2", "3", "4", "b"}
-    if parts[3] not in allowed:
-        await query.answer("Invalid button.", show_alert=True)
-        return
+    kind, _, revision, choice = query.data.split(":")
     # Stop the spinner before upstream calls; subsequent errors appear in the
     # shared game screen rather than trying to answer an expired callback.
-    await query.answer()
+    await stop_spinner(query)
     await controller(context).action(
-        context.bot, session, revision, parts[3], confirm=parts[0] == "w"
+        context.bot, session, int(revision), choice, confirm=kind == "w"
     )
 
 
@@ -150,17 +166,19 @@ async def cancel_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     query = update.callback_query
     if not query:
         return
-    session = owned_session(update, context)
+    session = await owned_session(update, context)
     if session is None:
-        await query.answer("This game expired or belongs to another player.", show_alert=True)
         return
-    await query.answer()
+    await stop_spinner(query)
     await controller(context).cancel(context.bot, session)
 
 
 def register(app: Application) -> None:
     app.add_handler(CommandHandler("play", cmd_play))
     app.add_handler(CommandHandler("cancel", cmd_cancel))
-    app.add_handler(CallbackQueryHandler(action_callback, pattern=r"^[aw]:"))
-    app.add_handler(CallbackQueryHandler(cancel_callback, pattern=r"^x:"))
+    app.add_handler(
+        CallbackQueryHandler(action_callback, pattern=r"^(a:\w+:[0-9]+:[0-4b]|w:\w+:[0-9]+:[yn])$")
+    )
+    app.add_handler(CallbackQueryHandler(cancel_callback, pattern=r"^x:\w+$"))
+    app.add_handler(CallbackQueryHandler(running_game_callback, pattern=r"^g:[cx]:\w+$"))
     app.add_handler(CallbackQueryHandler(challenge_play_callback, pattern=r"^chp:"))

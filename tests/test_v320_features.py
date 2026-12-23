@@ -15,12 +15,6 @@ from akinator_bot.i18n import t
 async def test_period_and_chat_leaderboards_filter_games(database):
     for uid, name in ((1, "Alice"), (2, "Bob")):
         await database.upsert_user(uid, first_name=name)
-    await database.start_game("today1", 1, chat_id=-100)
-    await database.record_action("today1", 0, 2, "playing")
-    await database.finish_game("today1", "correct")
-    await database.start_game("today2", 2, chat_id=-200)
-    await database.record_action("today2", 0, 1, "playing")
-    await database.finish_game("today2", "correct")
     await database.start_game("old1", 1, chat_id=-999)
     await database.record_action("old1", 0, 5, "playing")
     await database.finish_game("old1", "correct")
@@ -28,7 +22,14 @@ async def test_period_and_chat_leaderboards_filter_games(database):
         "UPDATE games SET started_at='2020-01-01T00:00:00+00:00', "
         "finished_at='2020-01-01T00:05:00+00:00' WHERE session_id='old1'"
     )
+    await database.conn.execute("UPDATE user_daily_stats SET day='2020-01-01'")
     await database.conn.commit()
+    await database.start_game("today1", 1, chat_id=-100)
+    await database.record_action("today1", 0, 2, "playing")
+    await database.finish_game("today1", "correct")
+    await database.start_game("today2", 2, chat_id=-200)
+    await database.record_action("today2", 0, 1, "playing")
+    await database.finish_game("today2", "correct")
 
     daily = await database.leaderboard("correct_guess", period="day", limit=10)
     by_user = {e.user_id: e for e in daily}
@@ -95,6 +96,8 @@ async def test_report_reply_targets_schedules_and_moderation(database):
     assert await database.list_user_ids("lang:es") == [2]
     assert await database.list_user_ids("active:7") == [1, 2]
     assert await database.list_user_ids("lang:en") == [1, 3]
+    for target, count in {"all": 3, "lang:es": 1, "active:7": 2}.items():
+        assert await database.count_audience(target) == count
 
     report_id = await database.add_report(1, "something broke")
     row = await database.reply_report(report_id, "We are fixing it.")

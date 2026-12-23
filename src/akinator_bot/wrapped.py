@@ -8,7 +8,7 @@ import logging
 from datetime import date
 
 from akinator_bot import i18n
-from akinator_bot.broadcast import deliver_personalized_broadcast
+from akinator_bot.broadcast import deliver_broadcast
 from akinator_bot.strings import AKI_LANG_CODE
 from akinator_bot.themes import theme_label
 
@@ -77,27 +77,14 @@ async def build_wrapped_message(database, user, year: int) -> str | None:
     )
 
 
-async def build_wrapped_batch(database, year: int) -> list[tuple[int, str]]:
-    start_day, end_day, _, _ = year_bounds(year)
-    user_ids = await database.wrapped_eligible_users(start_day, end_day)
-    messages: list[tuple[int, str]] = []
-    for user_id in user_ids:
-        user = await database.get_user(user_id)
-        if user is None:
-            continue
-        text = await build_wrapped_message(database, user, year)
-        if text:
-            messages.append((user_id, text))
-    return messages
-
-
 def schedule_wrapped_broadcast(app, bot, *, admin_id: int, year: int):
     tasks: set[asyncio.Task] = app.bot_data.setdefault("background_tasks", set())
 
     async def runner():
         database = app.bot_data["db"]
-        messages = await build_wrapped_batch(database, year)
-        if not messages:
+        start_day, end_day, _, _ = year_bounds(year)
+        user_ids = await database.wrapped_eligible_users(start_day, end_day)
+        if not user_ids:
             if admin_id > 0:
                 try:
                     await bot.send_message(
@@ -107,13 +94,20 @@ def schedule_wrapped_broadcast(app, bot, *, admin_id: int, year: int):
                 except Exception:
                     pass
             return None
-        result = await deliver_personalized_broadcast(
+
+        async def text_for(user_id: int) -> str | None:
+            user = await database.get_user(user_id)
+            return await build_wrapped_message(database, user, year) if user else None
+
+        result = await deliver_broadcast(
             bot,
             database,
             admin_id=admin_id,
-            messages=messages,
+            message=f"Year {year} Wrapped",
             kind="wrapped",
-            note=f"Year {year} Wrapped",
+            target="personalized",
+            user_ids=user_ids,
+            text_for=text_for,
         )
         if admin_id > 0:
             summary = (

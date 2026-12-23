@@ -1,14 +1,15 @@
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 
-from akinator_bot.broadcast import deliver_personalized_broadcast
+from akinator_bot.broadcast import deliver_broadcast
 from akinator_bot.game import GameService
 from akinator_bot.i18n import t
 from akinator_bot.wrapped import (
-    build_wrapped_batch,
     build_wrapped_message,
     longest_streak,
+    schedule_wrapped_broadcast,
     year_bounds,
 )
 
@@ -129,8 +130,11 @@ async def test_user_daily_stats_and_wrapped_message(database):
     assert str(current_year) in wrapped
     assert "1" in wrapped
     assert "Animals" in wrapped
-    batch = await build_wrapped_batch(database, current_year)
-    assert [uid for uid, _ in batch] == [1]
+    bot = SimpleNamespace(send_message=AsyncMock())
+    app = SimpleNamespace(bot_data={"db": database})
+    await schedule_wrapped_broadcast(app, bot, admin_id=0, year=current_year)
+    assert [call.kwargs["chat_id"] for call in bot.send_message.await_args_list] == [1]
+    assert "Alice" in bot.send_message.await_args.kwargs["text"]
 
 
 async def test_personalized_broadcast_records_counts(database):
@@ -144,15 +148,22 @@ async def test_personalized_broadcast_records_counts(database):
 
                 raise Forbidden("blocked")
 
-    result = await deliver_personalized_broadcast(
+    async def text_for(user_id):
+        if user_id == 3:
+            raise RuntimeError("one broken text")
+        return {1: "<b>Hello Alice</b>", 2: "<b>Hello Bob</b>"}.get(user_id)
+
+    result = await deliver_broadcast(
         FakeBot(),
         database,
         admin_id=9,
-        messages=[(1, "<b>Hello Alice</b>"), (2, "<b>Hello Bob</b>")],
+        message="Year 2026 Wrapped",
         kind="wrapped",
-        note="Year 2026 Wrapped",
+        target="personalized",
+        user_ids=[3, 1, 2, 4],
+        text_for=text_for,
     )
-    assert (result.total, result.sent, result.blocked, result.failed) == (2, 1, 1, 0)
+    assert (result.total, result.sent, result.blocked, result.failed) == (3, 1, 1, 1)
     row = await database.latest_broadcast()
     assert row["kind"] == "wrapped"
     assert row["target"] == "personalized"

@@ -9,9 +9,17 @@ from telegram import Update
 from telegram.constants import ChatType, ParseMode
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
 
-from akinator_bot.handlers.common import db, display_name, ensure_user
+from akinator_bot.handlers.common import (
+    challenge_code,
+    challenge_creator,
+    db,
+    display_name,
+    ensure_user,
+    stop_spinner,
+)
 from akinator_bot.i18n import t
 from akinator_bot.keyboards import challenge_keyboard, start_keyboard
+from akinator_bot.presentation import game_result
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +27,16 @@ logger = logging.getLogger(__name__)
 def _is_group(update: Update) -> bool:
     chat = update.effective_chat
     return bool(chat and chat.type in (ChatType.GROUP, ChatType.SUPERGROUP))
+
+
+def _start_screen(update: Update, context: ContextTypes.DEFAULT_TYPE, lang: str) -> dict:
+    bot_user = context.bot.username or "bot"
+    name = html.escape(display_name(update.effective_user))
+    return {
+        "text": t(lang, "START_MSG", name=name, bot=bot_user),
+        "parse_mode": ParseMode.HTML,
+        "reply_markup": start_keyboard(bot_user, lang),
+    }
 
 
 async def _send_challenge(
@@ -29,22 +47,19 @@ async def _send_challenge(
         await update.message.reply_text(t(lang, "CHALLENGE_UNKNOWN"))
         return
     last_game = await db(context).get_last_finished_game(creator_id)
-    if last_game and last_game.get("status") == "correct":
-        record = f"✅ {int(last_game.get('questions') or 0)} questions"
-    elif last_game and last_game.get("status") == "wrong":
-        record = f"❌ {int(last_game.get('questions') or 0)} questions"
-    else:
-        record = t(lang, "CHALLENGE_NO_RECORD")
+    record = None
+    if last_game:
+        record = game_result(lang, last_game["status"], last_game["questions"])
     text = t(
         lang,
         "CHALLENGE_TITLE",
         name=html.escape(creator.display_name),
-        record=html.escape(record),
+        record=html.escape(record or t(lang, "CHALLENGE_NO_RECORD")),
     )
     await update.message.reply_text(
         text,
         parse_mode=ParseMode.HTML,
-        reply_markup=challenge_keyboard(creator_id, lang),
+        reply_markup=challenge_keyboard(challenge_code(context, creator_id), lang),
     )
 
 
@@ -56,31 +71,22 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if user.is_banned:
         await update.message.reply_text(t(lang, "BANNED"))
         return
-    bot_user = context.bot.username or "bot"
     arg = context.args[0].lower() if context.args else ""
     if arg.startswith("challenge_"):
-        try:
-            creator_id = int(arg.split("_", 1)[1])
-        except ValueError:
-            creator_id = 0
-        if creator_id > 0:
+        creator_id = challenge_creator(context, arg.removeprefix("challenge_"))
+        if creator_id is not None:
             await _send_challenge(update, context, creator_id, lang)
             return
-    await update.message.reply_text(
-        t(
-            lang,
-            "START_MSG",
-            name=html.escape(display_name(update.effective_user)),
-            bot=bot_user,
-        ),
-        parse_mode=ParseMode.HTML,
-        reply_markup=start_keyboard(bot_user, lang),
-    )
+    await update.message.reply_text(**_start_screen(update, context, lang))
     # deep-link: /start play
     if arg in {"play", "game"}:
         from akinator_bot.handlers.play import start_game_message
 
         await start_game_message(update, context)
+    elif arg == "history":
+        from akinator_bot.handlers.history import send_history
+
+        await send_history(update, context)
 
 
 async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -99,12 +105,19 @@ async def menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if not query or not query.data:
         return
     action = query.data.split(":", 1)[-1]
-    await query.answer()
+    if query.inline_message_id:
+        # Inline games have no chat to reply in, so continue in the bot's own chat.
+        await query.answer(url=f"https://t.me/{context.bot.username}?start={action}")
+        return
+    await stop_spinner(query)
     if not update.effective_user:
         return
     user_row = await ensure_user(update, context)
     lang = user_row.ui_lang
 
+    if action == "home":
+        await query.edit_message_text(**_start_screen(update, context, lang))
+        return
     if action == "play":
         from akinator_bot.handlers.play import start_game_from_callback
 

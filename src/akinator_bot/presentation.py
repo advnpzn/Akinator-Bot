@@ -29,6 +29,14 @@ def escaped(value: object, limit: int = 350) -> str:
     return html.escape(str(value or "")[:limit])
 
 
+def game_result(lang: str, status: str, questions: int | None) -> str | None:
+    """How a finished game ended, or None for a game without a guess to compare."""
+    if status not in {"correct", "wrong"}:
+        return None
+    label = t(lang, "LEAD_TITLE_total_questions")
+    return f"{t(lang, f'GAME_STATUS_{status}')} · {label}: {questions or 0}"
+
+
 @dataclass(frozen=True, slots=True)
 class Screen:
     text: str
@@ -159,10 +167,15 @@ class Renderer:
         except httpx.HTTPError:
             return None
 
-    async def send_loading(self, bot, chat_id: int, lang: str = "en") -> Message:
+    async def send_loading(
+        self, bot, chat_id: int, lang: str = "en", *, message_thread_id: int | None = None
+    ) -> Message:
         path = self.settings.assets_dir / "aki_01.png"
         result = await bot.send_photo(
-            chat_id=chat_id, photo=self.photo(path), caption=t(lang, "STARTING_GAME")
+            chat_id=chat_id,
+            photo=self.photo(path),
+            caption=t(lang, "STARTING_GAME"),
+            message_thread_id=message_thread_id,
         )
         self.remember(path, result)
         return result

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from telegram import BotCommand, Update
 from telegram.ext import AIORateLimiter, Application, ContextTypes
+from telegram.request import HTTPXRequest
 
 from akinator_bot import strings
 from akinator_bot.automation import run_scheduled_tasks
@@ -19,6 +20,7 @@ from akinator_bot.db import Database
 from akinator_bot.game import GameService
 from akinator_bot.handlers import register_handlers
 from akinator_bot.logging_setup import setup_logging
+from akinator_bot.look import StyledBot
 from akinator_bot.presentation import Renderer
 from akinator_bot.processing import OrderedUpdateProcessor
 from akinator_bot.sessions import SessionManager
@@ -31,22 +33,26 @@ async def maintenance(app: Application) -> None:
     ticks = 0
     while True:
         if app.running:
-            await app.bot_data["controller"].cleanup()
-            await app.bot_data["db"].ping()
-            await run_scheduled_tasks(app, settings)
-            # No handler keeps user/chat state in PTB's process dictionaries.
-            for user_id in list(app.user_data):
-                app.drop_user_data(user_id)
-            for chat_id in list(app.chat_data):
-                app.drop_chat_data(chat_id)
-            if ticks % 120 == 0:
-                await app.bot_data["db"].prune(
-                    settings.event_retention_days, settings.game_retention_days
-                )
-            # A local health check: event loop + maintenance/database readiness.
-            # It deliberately does not imply upstream service availability.
-            settings.health_path.touch()
-            ticks += 1
+            try:
+                await app.bot_data["controller"].cleanup()
+                await app.bot_data["db"].ping()
+                await run_scheduled_tasks(app, settings)
+                # No handler keeps user/chat state in PTB's process dictionaries.
+                for user_id in list(app.user_data):
+                    app.drop_user_data(user_id)
+                for chat_id in list(app.chat_data):
+                    app.drop_chat_data(chat_id)
+                if ticks % 120 == 0:
+                    await app.bot_data["db"].prune(
+                        settings.event_retention_days, settings.game_retention_days
+                    )
+                # A local health check: event loop + maintenance/database readiness.
+                # It deliberately does not imply upstream service availability.
+                settings.health_path.touch()
+                ticks += 1
+            except Exception:
+                # Retry on the next tick. The stale health file reports the failure.
+                logger.exception("Maintenance tick failed")
         await asyncio.sleep(30)
 
 
@@ -76,14 +82,17 @@ async def _post_init(app: Application) -> None:
                 ]
             )
         app.bot_data["maintenance"] = asyncio.create_task(maintenance(app), name="maintenance")
-        if await app.bot_data["db"].get_state("maintenance_announced") == "1":
-            await app.bot_data["db"].set_state("maintenance_announced", "0")
+        database = app.bot_data["db"]
+        if await database.get_state("maintenance_announced") == "1":
+            await database.set_state("maintenance_announced", "0")
             schedule_broadcast(
                 app,
                 app.bot,
                 admin_id=0,
                 message=strings.BACK_ONLINE_MSG,
                 kind="back_online",
+                # A notice sent before this list existed went to everyone.
+                target="told" if await database.get_state("maintenance_told") else "all",
             )
         logger.info(
             "Bot online as @%s; max games=%s, upstream concurrency=%s",
@@ -146,20 +155,28 @@ def build_app(settings: Settings | None = None) -> Application:
     )
     games = GameService(settings, database)
     renderer = Renderer(settings)
+    bot = StyledBot(
+        settings.bot_token,
+        colors=settings.button_colors,
+        emoji=settings.emoji,
+        request=HTTPXRequest(
+            connection_pool_size=settings.telegram_pool_size,
+            pool_timeout=10,
+            connect_timeout=10,
+            read_timeout=20,
+            write_timeout=20,
+        ),
+        get_updates_request=HTTPXRequest(connection_pool_size=1),
+        rate_limiter=AIORateLimiter(
+            overall_max_rate=settings.telegram_requests_per_second, max_retries=1
+        ),
+    )
     app = (
         Application.builder()
-        .token(settings.bot_token)
+        .bot(bot)
         .concurrent_updates(OrderedUpdateProcessor(settings.max_concurrent_updates))
         .update_queue(asyncio.Queue(maxsize=settings.max_concurrent_updates * 4))
         .job_queue(None)
-        .connection_pool_size(settings.telegram_pool_size)
-        .pool_timeout(10)
-        .connect_timeout(10)
-        .read_timeout(20)
-        .write_timeout(20)
-        .rate_limiter(
-            AIORateLimiter(overall_max_rate=settings.telegram_requests_per_second, max_retries=1)
-        )
         .post_init(_post_init)
         .post_stop(_post_stop)
         .post_shutdown(_post_shutdown)
@@ -200,6 +217,7 @@ def run() -> None:
             app.run_polling(
                 allowed_updates=[Update.MESSAGE, Update.CALLBACK_QUERY, Update.INLINE_QUERY],
                 drop_pending_updates=False,
+                bootstrap_retries=5,
                 close_loop=False,
             )
         finally:
